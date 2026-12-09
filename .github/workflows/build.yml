@@ -22,10 +22,9 @@ jobs:
         uses: android-actions/setup-android@v3
         with:
           ndk-version: '26.1.10909125'
-          packages: |
-            platform-tools
-            platforms;android-34
-            build-tools;34.0.0
+          # setup-android passes this input to sdkmanager as one argument;
+          # keep package names space-separated so each package is resolved.
+          packages: platform-tools platforms;android-34 build-tools;34.0.0
 
       - name: Scaffold Complete Android + Native PTY Project
         run: |
