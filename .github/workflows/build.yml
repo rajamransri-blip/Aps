@@ -1,0 +1,956 @@
+name: Build Raaz Toolkit (Embedded Terminal + No Termux Bridge)
+
+on:
+  push:
+    branches: [ "main", "master" ]
+  workflow_dispatch:
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Setup Android SDK & NDK
+        uses: android-actions/setup-android@v3
+        with:
+          ndk-version: '26.1.10909125'
+          packages: |
+            platform-tools
+            platforms;android-34
+            build-tools;34.0.0
+
+      - name: Scaffold Complete Android + Native PTY Project
+        run: |
+          mkdir -p .github/workflows
+          mkdir -p app/src/main/cpp
+          mkdir -p app/src/main/java/com/raaz/toolkit
+
+          # 1. settings.gradle.kts
+          cat << 'EOF' > settings.gradle.kts
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = "RaazToolkit"
+          include(":app")
+          EOF
+
+          # 2. Root build.gradle.kts
+          cat << 'EOF' > build.gradle.kts
+          plugins {
+              id("com.android.application") version "8.3.2" apply false
+              id("org.jetbrains.kotlin.android") version "1.9.23" apply false
+          }
+          EOF
+
+          # 3. app/build.gradle.kts
+          cat << 'EOF' > app/build.gradle.kts
+          plugins {
+              id("com.android.application")
+              id("org.jetbrains.kotlin.android")
+          }
+
+          android {
+              namespace = "com.raaz.toolkit"
+              compileSdk = 34
+
+              defaultConfig {
+                  applicationId = "com.raaz.toolkit"
+                  minSdk = 24
+                  targetSdk = 34
+                  versionCode = 1
+                  versionName = "2.0"
+
+                  externalNativeBuild {
+                      cmake {
+                          cppFlags += "-std=c++17"
+                      }
+                  }
+              }
+
+              buildTypes {
+                  release {
+                      isMinifyEnabled = false
+                      proguardFiles(
+                          getDefaultProguardFile("proguard-android-optimize.txt"),
+                          "proguard-rules.pro"
+                      )
+                  }
+                  debug {
+                      isMinifyEnabled = false
+                  }
+              }
+
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+
+              kotlinOptions {
+                  jvmTarget = "17"
+              }
+
+              buildFeatures {
+                  compose = true
+              }
+
+              composeOptions {
+                  kotlinCompilerExtensionVersion = "1.5.11"
+              }
+
+              externalNativeBuild {
+                  cmake {
+                      path = file("src/main/cpp/CMakeLists.txt")
+                      version = "3.22.1"
+                  }
+              }
+          }
+
+          dependencies {
+              implementation("androidx.core:core-ktx:1.12.0")
+              implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.7.0")
+              implementation("androidx.activity:activity-compose:1.8.2")
+              implementation(platform("androidx.compose:compose-bom:2024.02.02"))
+              implementation("androidx.compose.ui:ui")
+              implementation("androidx.compose.ui:ui-graphics")
+              implementation("androidx.compose.ui:ui-tooling-preview")
+              implementation("androidx.compose.material3:material3")
+              implementation("androidx.compose.material:material-icons-extended")
+          }
+          EOF
+
+          # 4. proguard-rules.pro
+          cat << 'EOF' > app/proguard-rules.pro
+          -keep class com.raaz.toolkit.** { *; }
+          EOF
+
+          # 5. AndroidManifest.xml
+          cat << 'EOF' > app/src/main/AndroidManifest.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+              <uses-permission android:name="android.permission.INTERNET" />
+              <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+              <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+              <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
+              <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+              <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
+              <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
+
+              <application
+                  android:allowBackup="true"
+                  android:label="Raaz Toolkit"
+                  android:supportsRtl="true"
+                  android:usesCleartextTraffic="true"
+                  android:theme="@android:style/Theme.Material.NoActionBar">
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true"
+                      android:windowSoftInputMode="adjustResize">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF
+
+          # 6. Native C++ PTY / Shell Engine (CMakeLists.txt + pty_bridge.cpp)
+          cat << 'EOF' > app/src/main/cpp/CMakeLists.txt
+          cmake_minimum_required(VERSION 3.22.1)
+          project("raaz_pty")
+
+          add_library(
+              raaz_pty
+              SHARED
+              pty_bridge.cpp
+          )
+
+          find_library(log-lib log)
+
+          target_link_libraries(
+              raaz_pty
+              ${log-lib}
+          )
+          EOF
+
+          cat << 'EOF' > app/src/main/cpp/pty_bridge.cpp
+          #include <jni.h>
+          #include <string>
+          #include <unistd.h>
+          #include <fcntl.h>
+          #include <sys/wait.h>
+          #include <cstring>
+          #include <cstdlib>
+
+          extern "C" JNIEXPORT jstring JNICALL
+          Java_com_raaz_toolkit_NativeShell_execInWorkDir(
+                  JNIEnv* env,
+                  jobject /* this */,
+                  jstring jCmd,
+                  jstring jWorkDir,
+                  jstring jHomeDir) {
+              const char* cmd = env->GetStringUTFChars(jCmd, nullptr);
+              const char* workDir = env->GetStringUTFChars(jWorkDir, nullptr);
+              const char* homeDir = env->GetStringUTFChars(jHomeDir, nullptr);
+
+              int pipefd[2];
+              if (pipe(pipefd) != 0) {
+                  env->ReleaseStringUTFChars(jCmd, cmd);
+                  env->ReleaseStringUTFChars(jWorkDir, workDir);
+                  env->ReleaseStringUTFChars(jHomeDir, homeDir);
+                  return env->NewStringUTF("Error: pipe() failed");
+              }
+
+              pid_t pid = fork();
+              if (pid < 0) {
+                  close(pipefd[0]);
+                  close(pipefd[1]);
+                  env->ReleaseStringUTFChars(jCmd, cmd);
+                  env->ReleaseStringUTFChars(jWorkDir, workDir);
+                  env->ReleaseStringUTFChars(jHomeDir, homeDir);
+                  return env->NewStringUTF("Error: fork() failed");
+              }
+
+              if (pid == 0) {
+                  // Child process
+                  close(pipefd[0]);
+                  dup2(pipefd[1], STDOUT_FILENO);
+                  dup2(pipefd[1], STDERR_FILENO);
+                  close(pipefd[1]);
+
+                  if (homeDir && strlen(homeDir) > 0) {
+                      setenv("HOME", homeDir, 1);
+                      setenv("TMPDIR", homeDir, 1);
+                  }
+                  setenv("TERM", "xterm-256color", 1);
+                  setenv("PATH", "/system/bin:/system/xbin:/sbin:/vendor/bin", 1);
+
+                  if (workDir && strlen(workDir) > 0) {
+                      chdir(workDir);
+                  }
+
+                  execl("/system/bin/sh", "sh", "-c", cmd, (char*)nullptr);
+                  _exit(127);
+              }
+
+              // Parent process
+              close(pipefd[1]);
+              std::string output;
+              char buf[1024];
+              ssize_t count;
+              while ((count = read(pipefd[0], buf, sizeof(buf) - 1)) > 0) {
+                  buf[count] = '\0';
+                  output += buf;
+              }
+              close(pipefd[0]);
+
+              int status = 0;
+              waitpid(pid, &status, 0);
+
+              env->ReleaseStringUTFChars(jCmd, cmd);
+              env->ReleaseStringUTFChars(jWorkDir, workDir);
+              env->ReleaseStringUTFChars(jHomeDir, homeDir);
+
+              if (output.empty()) {
+                  output = "[Process exited with code " + std::to_string(WEXITSTATUS(status)) + "]\n";
+              }
+              return env->NewStringUTF(output.c_str());
+          }
+          EOF
+
+          # 7. MainActivity.kt (Embedded Terminal, Package/Dependency Downloader, Live Network Scanner)
+          cat << 'EOF' > app/src/main/java/com/raaz/toolkit/MainActivity.kt
+          package com.raaz.toolkit
+
+          import android.content.Context
+          import android.net.wifi.WifiManager
+          import android.os.Bundle
+          import android.text.format.Formatter
+          import androidx.activity.ComponentActivity
+          import androidx.activity.compose.setContent
+          import androidx.compose.animation.core.*
+          import androidx.compose.foundation.*
+          import androidx.compose.foundation.layout.*
+          import androidx.compose.foundation.lazy.LazyColumn
+          import androidx.compose.foundation.lazy.items
+          import androidx.compose.foundation.shape.CircleShape
+          import androidx.compose.foundation.shape.RoundedCornerShape
+          import androidx.compose.material.icons.Icons
+          import androidx.compose.material.icons.filled.*
+          import androidx.compose.material3.*
+          import androidx.compose.runtime.*
+          import androidx.compose.ui.Alignment
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.draw.clip
+          import androidx.compose.ui.draw.rotate
+          import androidx.compose.ui.geometry.Offset
+          import androidx.compose.ui.graphics.Brush
+          import androidx.compose.ui.graphics.Color
+          import androidx.compose.ui.graphics.drawscope.Stroke
+          import androidx.compose.ui.graphics.vector.ImageVector
+          import androidx.compose.ui.platform.LocalContext
+          import androidx.compose.ui.text.font.FontFamily
+          import androidx.compose.ui.text.font.FontWeight
+          import androidx.compose.ui.unit.dp
+          import androidx.compose.ui.unit.sp
+          import kotlinx.coroutines.Dispatchers
+          import kotlinx.coroutines.launch
+          import kotlinx.coroutines.withContext
+          import java.io.File
+          import java.io.FileOutputStream
+          import java.net.HttpURLConnection
+          import java.net.InetAddress
+          import java.net.InetSocketAddress
+          import java.net.Socket
+          import java.net.URL
+
+          object NativeShell {
+              init {
+                  System.loadLibrary("raaz_pty")
+              }
+              external fun execInWorkDir(cmd: String, workDir: String, homeDir: String): String
+          }
+
+          val BgDark = Color(0xFF090514)
+          val CardDark = Color(0xFF140D2B)
+          val NeonPurple = Color(0xFF9D4EDD)
+          val NeonPink = Color(0xFFFF0055)
+          val NeonGreen = Color(0xFF00FF88)
+          val NeonCyan = Color(0xFF00E5FF)
+
+          class MainActivity : ComponentActivity() {
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  setContent {
+                      MaterialTheme(
+                          colorScheme = darkColorScheme(
+                              background = BgDark,
+                              surface = CardDark,
+                              primary = NeonPurple,
+                              secondary = NeonGreen
+                          )
+                      ) {
+                          RaazToolkitApp()
+                      }
+                  }
+              }
+          }
+
+          @Composable
+          fun RaazToolkitApp() {
+              var currentTab by remember { mutableStateOf("Home") }
+              val terminalLogs = remember {
+                  mutableStateListOf(
+                      "raaz@embedded-shell:~$ Native C++ PTY Shell initialized (No external bridge).",
+                      "raaz@embedded-shell:~$ Type 'help', 'id', 'uname -a', 'ip addr', or download packages."
+                  )
+              }
+              var currentWorkDir by remember { mutableStateOf("") }
+
+              val context = LocalContext.current
+              LaunchedEffect(Unit) {
+                  val rootDir = File(context.filesDir, "workspace").apply { mkdirs() }
+                  currentWorkDir = rootDir.absolutePath
+              }
+
+              Scaffold(
+                  containerColor = BgDark,
+                  bottomBar = {
+                      NavigationBar(containerColor = Color(0xFF110A24), contentColor = Color.White) {
+                          val items = listOf(
+                              Triple("Home", Icons.Default.Home, NeonPurple),
+                              Triple("Scanner", Icons.Default.Radar, NeonGreen),
+                              Triple("Terminal", Icons.Default.Terminal, NeonCyan),
+                              Triple("Packages", Icons.Default.Download, NeonPink)
+                          )
+                          items.forEach { (label, icon, color) ->
+                              NavigationBarItem(
+                                  selected = currentTab == label,
+                                  onClick = { currentTab = label },
+                                  icon = {
+                                      Icon(
+                                          icon,
+                                          contentDescription = label,
+                                          tint = if (currentTab == label) color else Color.Gray
+                                      )
+                                  },
+                                  label = {
+                                      Text(
+                                          label,
+                                          color = if (currentTab == label) color else Color.Gray,
+                                          fontSize = 11.sp
+                                      )
+                                  }
+                              )
+                          }
+                      }
+                  }
+              ) { padding ->
+                  Box(modifier = Modifier.padding(padding).fillMaxSize()) {
+                      when (currentTab) {
+                          "Home" -> HomeDashboard(onNavigate = { currentTab = it })
+                          "Scanner" -> NetworkScannerScreen()
+                          "Terminal" -> EmbeddedTerminalScreen(
+                              logs = terminalLogs,
+                              workDir = currentWorkDir,
+                              homeDir = context.filesDir.absolutePath
+                          )
+                          "Packages" -> PackageManagerScreen(
+                              logs = terminalLogs,
+                              workDir = currentWorkDir,
+                              homeDir = context.filesDir.absolutePath,
+                              onOpenTerminal = { currentTab = "Terminal" }
+                          )
+                      }
+                  }
+              }
+          }
+
+          @Composable
+          fun HomeDashboard(onNavigate: (String) -> Unit) {
+              Column(
+                  modifier = Modifier
+                      .fillMaxSize()
+                      .verticalScroll(rememberScrollState())
+                      .padding(16.dp)
+              ) {
+                  Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                      Icon(
+                          Icons.Default.Security,
+                          contentDescription = null,
+                          tint = NeonPink,
+                          modifier = Modifier.size(32.dp)
+                      )
+                      Spacer(Modifier.width(10.dp))
+                      Column {
+                          Text(
+                              "Raaz Hacking Toolkit",
+                              color = Color.White,
+                              fontWeight = FontWeight.Bold,
+                              fontSize = 20.sp
+                          )
+                          Text(
+                              "Native Embedded Terminal • Direct Package Engine",
+                              color = Color.Gray,
+                              fontSize = 12.sp
+                          )
+                      }
+                  }
+
+                  Spacer(Modifier.height(16.dp))
+
+                  Card(
+                      colors = CardDefaults.cardColors(containerColor = Color(0xFF0E2922)),
+                      border = BorderStroke(1.dp, NeonGreen),
+                      shape = RoundedCornerShape(14.dp),
+                      modifier = Modifier.fillMaxWidth()
+                  ) {
+                      Row(modifier = Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                          Icon(
+                              Icons.Default.VerifiedUser,
+                              contentDescription = null,
+                              tint = NeonGreen,
+                              modifier = Modifier.size(36.dp)
+                          )
+                          Spacer(Modifier.width(12.dp))
+                          Column {
+                              Text(
+                                  "Standalone Shell & Downloader Active",
+                                  color = NeonGreen,
+                                  fontWeight = FontWeight.Bold,
+                                  fontSize = 15.sp
+                              )
+                              Text(
+                                  "Runs directly inside app sandbox without Termux",
+                                  color = Color.LightGray,
+                                  fontSize = 12.sp
+                              )
+                          }
+                      }
+                  }
+
+                  Spacer(Modifier.height(20.dp))
+                  Text("Toolkit Modules", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                  Spacer(Modifier.height(12.dp))
+
+                  Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                      ToolGridCard(
+                          "Network Scanner",
+                          "Scan LAN & Open Ports",
+                          Icons.Default.WifiTethering,
+                          NeonCyan,
+                          Modifier.weight(1f)
+                      ) { onNavigate("Scanner") }
+                      ToolGridCard(
+                          "Built-in Terminal",
+                          "Native C++ Shell & Scripts",
+                          Icons.Default.Terminal,
+                          NeonGreen,
+                          Modifier.weight(1f)
+                      ) { onNavigate("Terminal") }
+                  }
+                  Spacer(Modifier.height(12.dp))
+                  Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                      ToolGridCard(
+                          "All Packages",
+                          "Direct Binary & Script Pull",
+                          Icons.Default.Inventory2,
+                          NeonPurple,
+                          Modifier.weight(1f)
+                      ) { onNavigate("Packages") }
+                      ToolGridCard(
+                          "Port & Host Audit",
+                          "TCP Socket Probing",
+                          Icons.Default.BugReport,
+                          NeonPink,
+                          Modifier.weight(1f)
+                      ) { onNavigate("Scanner") }
+                  }
+              }
+          }
+
+          @Composable
+          fun ToolGridCard(
+              title: String,
+              subtitle: String,
+              icon: ImageVector,
+              accent: Color,
+              modifier: Modifier,
+              onClick: () -> Unit
+          ) {
+              Card(
+                  onClick = onClick,
+                  colors = CardDefaults.cardColors(containerColor = CardDark),
+                  border = BorderStroke(1.dp, accent.copy(alpha = 0.5f)),
+                  shape = RoundedCornerShape(16.dp),
+                  modifier = modifier.height(130.dp)
+              ) {
+                  Column(
+                      modifier = Modifier.fillMaxSize().padding(14.dp),
+                      verticalArrangement = Arrangement.SpaceBetween
+                  ) {
+                      Box(
+                          modifier = Modifier.size(42.dp).clip(CircleShape).background(accent.copy(alpha = 0.15f)),
+                          contentAlignment = Alignment.Center
+                      ) {
+                          Icon(icon, contentDescription = null, tint = accent)
+                      }
+                      Column {
+                          Text(title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                          Text(subtitle, color = Color.Gray, fontSize = 11.sp)
+                      }
+                  }
+              }
+          }
+
+          @Composable
+          fun NetworkScannerScreen() {
+              val context = LocalContext.current
+              val scope = rememberCoroutineScope()
+              var isScanning by remember { mutableStateOf(false) }
+              var discoveredHosts by remember { mutableStateOf(listOf<Pair<String, String>>()) }
+              var gatewayIp by remember { mutableStateOf("192.168.1.1") }
+
+              val infiniteTransition = rememberInfiniteTransition(label = "radar")
+              val angle by infiniteTransition.animateFloat(
+                  initialValue = 0f,
+                  targetValue = 360f,
+                  animationSpec = infiniteRepeatable(animation = tween(2500, easing = LinearEasing)),
+                  label = "angle"
+              )
+
+              LaunchedEffect(Unit) {
+                  val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+                  @Suppress("DEPRECATION")
+                  val ip = Formatter.formatIpAddress(wm.connectionInfo.ipAddress)
+                  if (ip != "0.0.0.0") gatewayIp = ip
+              }
+
+              Column(modifier = Modifier.fillMaxSize().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                  Text("Live Network Radar", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                  Spacer(Modifier.height(16.dp))
+
+                  Box(modifier = Modifier.size(170.dp), contentAlignment = Alignment.Center) {
+                      Canvas(modifier = Modifier.fillMaxSize().rotate(if (isScanning) angle else 0f)) {
+                          drawCircle(color = NeonGreen.copy(alpha = 0.25f), style = Stroke(width = 2.dp.toPx()))
+                          drawCircle(
+                              color = NeonGreen.copy(alpha = 0.25f),
+                              radius = size.minDimension / 3,
+                              style = Stroke(width = 1.dp.toPx())
+                          )
+                          drawLine(
+                              brush = Brush.linearGradient(listOf(NeonGreen, Color.Transparent)),
+                              start = center,
+                              end = Offset(size.width, center.y),
+                              strokeWidth = 4.dp.toPx()
+                          )
+                      }
+                      Text(gatewayIp, color = NeonGreen, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                  }
+
+                  Spacer(Modifier.height(16.dp))
+
+                  Button(
+                      onClick = {
+                          isScanning = true
+                          discoveredHosts = emptyList()
+                          val prefix = gatewayIp.substringBeforeLast(".") + "."
+                          scope.launch(Dispatchers.IO) {
+                              val found = mutableListOf<Pair<String, String>>()
+                              for (i in 1..254) {
+                                  if (!isScanning) break
+                                  val host = "$prefix$i"
+                                  try {
+                                      val address = InetAddress.getByName(host)
+                                      if (address.isReachable(120)) {
+                                          val openPorts = listOf(22, 53, 80, 443, 8080).filter { port ->
+                                              try {
+                                                  Socket().use {
+                                                      it.connect(InetSocketAddress(host, port), 80)
+                                                      true
+                                                  }
+                                              } catch (_: Exception) {
+                                                  false
+                                              }
+                                          }
+                                          val info = if (openPorts.isEmpty()) "Active Host"
+                                          else "Open Ports: ${openPorts.joinToString()}"
+                                          found.add(host to info)
+                                          withContext(Dispatchers.Main) { discoveredHosts = found.toList() }
+                                      }
+                                  } catch (_: Exception) {
+                                  }
+                              }
+                              withContext(Dispatchers.Main) { isScanning = false }
+                          }
+                      },
+                      colors = ButtonDefaults.buttonColors(containerColor = if (isScanning) NeonPink else NeonGreen),
+                      modifier = Modifier.fillMaxWidth()
+                  ) {
+                      Text(
+                          if (isScanning) "Scanning Subnet..." else "Start Real LAN Scan",
+                          color = Color.Black,
+                          fontWeight = FontWeight.Bold
+                      )
+                  }
+
+                  Spacer(Modifier.height(12.dp))
+
+                  LazyColumn(modifier = Modifier.fillMaxSize()) {
+                      items(discoveredHosts) { (ip, status) ->
+                          Card(
+                              colors = CardDefaults.cardColors(containerColor = CardDark),
+                              modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
+                          ) {
+                              Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                  Icon(Icons.Default.Devices, contentDescription = null, tint = NeonCyan)
+                                  Spacer(Modifier.width(12.dp))
+                                  Column {
+                                      Text(ip, color = Color.White, fontWeight = FontWeight.Bold)
+                                      Text(status, color = NeonGreen, fontSize = 12.sp)
+                                  }
+                              }
+                          }
+                      }
+                  }
+              }
+          }
+
+          @Composable
+          fun EmbeddedTerminalScreen(
+              logs: MutableList<String>,
+              workDir: String,
+              homeDir: String
+          ) {
+              val scope = rememberCoroutineScope()
+              var input by remember { mutableStateOf("") }
+              val scrollState = rememberScrollState()
+
+              LaunchedEffect(logs.size) {
+                  scrollState.animateScrollTo(scrollState.maxValue)
+              }
+
+              Column(modifier = Modifier.fillMaxSize().padding(12.dp)) {
+                  Row(
+                      modifier = Modifier.fillMaxWidth(),
+                      horizontalArrangement = Arrangement.SpaceBetween,
+                      verticalAlignment = Alignment.CenterVertically
+                  ) {
+                      Text("Embedded Shell Terminal", color = NeonGreen, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                      TextButton(onClick = {
+                          logs.clear()
+                          logs.add("raaz@embedded-shell:~$ Console cleared.")
+                      }) {
+                          Text("Clear", color = NeonPink, fontSize = 12.sp)
+                      }
+                  }
+
+                  // Quick command chips
+                  Row(
+                      modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                      horizontalArrangement = Arrangement.spacedBy(8.dp)
+                  ) {
+                      listOf("help", "uname -a", "id", "ip addr", "ls -la").forEach { quickCmd ->
+                          AssistChip(
+                              onClick = {
+                                  scope.launch(Dispatchers.IO) {
+                                      val out = runCommandLogic(quickCmd, workDir, homeDir)
+                                      withContext(Dispatchers.Main) {
+                                          logs.add("raaz@embedded-shell:~$ $quickCmd")
+                                          logs.add(out.trimEnd())
+                                      }
+                                  }
+                              },
+                              label = { Text(quickCmd, fontSize = 11.sp, color = NeonCyan) }
+                          )
+                      }
+                  }
+
+                  Spacer(Modifier.height(8.dp))
+
+                  Box(
+                      modifier = Modifier
+                          .weight(1f)
+                          .fillMaxWidth()
+                          .clip(RoundedCornerShape(10.dp))
+                          .background(Color(0xFF05030A))
+                          .border(1.dp, NeonGreen.copy(alpha = 0.4f), RoundedCornerShape(10.dp))
+                          .padding(10.dp)
+                          .verticalScroll(scrollState)
+                  ) {
+                      Text(
+                          text = logs.joinToString("\n"),
+                          color = NeonGreen,
+                          fontFamily = FontFamily.Monospace,
+                          fontSize = 12.sp
+                      )
+                  }
+
+                  Spacer(Modifier.height(8.dp))
+
+                  Row(verticalAlignment = Alignment.CenterVertically) {
+                      OutlinedTextField(
+                          value = input,
+                          onValueChange = { input = it },
+                          placeholder = { Text("Enter shell command...", fontSize = 12.sp) },
+                          modifier = Modifier.weight(1f),
+                          singleLine = true
+                      )
+                      Spacer(Modifier.width(8.dp))
+                      Button(
+                          onClick = {
+                              val cmd = input.trim()
+                              if (cmd.isNotEmpty()) {
+                                  input = ""
+                                  scope.launch(Dispatchers.IO) {
+                                      val out = runCommandLogic(cmd, workDir, homeDir)
+                                      withContext(Dispatchers.Main) {
+                                          logs.add("raaz@embedded-shell:~$ $cmd")
+                                          logs.add(out.trimEnd())
+                                      }
+                                  }
+                              }
+                          },
+                          colors = ButtonDefaults.buttonColors(containerColor = NeonCyan)
+                      ) {
+                          Text("Exec", color = Color.Black, fontWeight = FontWeight.Bold)
+                      }
+                  }
+              }
+          }
+
+          fun runCommandLogic(cmd: String, workDir: String, homeDir: String): String {
+              if (cmd == "help") {
+                  return """
+                      Built-in & Native Shell Commands:
+                      - help          : Show available commands
+                      - uname -a      : Kernel & architecture info
+                      - id            : UID / GID context
+                      - ip addr       : Network interfaces & IP addresses
+                      - ls -la        : List workspace files
+                      - Any /system/bin/sh or downloaded binary/script in workspace
+                  """.trimIndent()
+              }
+              return NativeShell.execInWorkDir(cmd, workDir, homeDir)
+          }
+
+          @Composable
+          fun PackageManagerScreen(
+              logs: MutableList<String>,
+              workDir: String,
+              homeDir: String,
+              onOpenTerminal: () -> Unit
+          ) {
+              val scope = rememberCoroutineScope()
+              var statusText by remember { mutableStateOf("Ready to download & unpack directly into app sandbox.") }
+              var isDownloading by remember { mutableStateOf(false) }
+
+              val itemsList = listOf(
+                  Triple(
+                      "Alpine MiniRootfs (ARM64)",
+                      "Downloads official Alpine Linux minirootfs tarball into app workspace",
+                      "https://dl-cdn.alpinelinux.org/alpine/v3.20/releases/aarch64/alpine-minirootfs-3.20.3-aarch64.tar.gz" to "alpine-minirootfs.tar.gz"
+                  ),
+                  Triple(
+                      "BusyBox Static Binary (ARM64)",
+                      "Downloads standalone BusyBox binary with core Unix utilities",
+                      "https://busybox.net/downloads/binaries/1.35.0-arm64-linux-musl/busybox" to "busybox"
+                  ),
+                  Triple(
+                      "NetHunter / Recon Starter Script",
+                      "Creates a local recon & port-audit shell script inside workspace",
+                      "LOCAL_SCRIPT" to "recon_suite.sh"
+                  )
+              )
+
+              Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
+                  Text(
+                      "Direct Package & Dependency Downloader",
+                      color = Color.White,
+                      fontWeight = FontWeight.Bold,
+                      fontSize = 17.sp
+                  )
+                  Text(statusText, color = NeonCyan, fontSize = 12.sp)
+                  Spacer(Modifier.height(12.dp))
+
+                  LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                      items(itemsList) { (title, desc, spec) ->
+                          val (urlOrFlag, fileName) = spec
+                          Card(
+                              colors = CardDefaults.cardColors(containerColor = CardDark),
+                              border = BorderStroke(1.dp, NeonPurple.copy(alpha = 0.5f)),
+                              modifier = Modifier.fillMaxWidth()
+                          ) {
+                              Column(modifier = Modifier.padding(14.dp)) {
+                                  Text(title, color = NeonGreen, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                                  Text(desc, color = Color.LightGray, fontSize = 12.sp)
+                                  Spacer(Modifier.height(10.dp))
+                                  Button(
+                                      enabled = !isDownloading,
+                                      onClick = {
+                                          isDownloading = true
+                                          statusText = "Downloading $fileName..."
+                                          scope.launch(Dispatchers.IO) {
+                                              val resultMsg = try {
+                                                  val targetFile = File(workDir, fileName)
+                                                  if (urlOrFlag == "LOCAL_SCRIPT") {
+                                                      targetFile.writeText(
+                                                          """
+                                                          #!/system/bin/sh
+                                                          echo "=== Raaz Embedded Recon Suite ==="
+                                                          echo "Host: $(hostname)"
+                                                          echo "User: $(id)"
+                                                          echo "Interfaces:"
+                                                          ip addr show 2>/dev/null || ifconfig 2>/dev/null || cat /proc/net/fib_trie
+                                                          """.trimIndent()
+                                                      )
+                                                      targetFile.setExecutable(true)
+                                                      "Created executable script: ${targetFile.absolutePath}"
+                                                  } else {
+                                                      downloadToFile(urlOrFlag, targetFile)
+                                                      targetFile.setExecutable(true)
+                                                      "Downloaded (${targetFile.length()} bytes) to ${targetFile.absolutePath}"
+                                                  }
+                                              } catch (e: Exception) {
+                                                  "Download error: ${e.message}"
+                                              }
+
+                                              val shellCheck = NativeShell.execInWorkDir(
+                                                  "ls -lh '$workDir/$fileName'",
+                                                  workDir,
+                                                  homeDir
+                                              )
+
+                                              withContext(Dispatchers.Main) {
+                                                  isDownloading = false
+                                                  statusText = resultMsg
+                                                  logs.add("raaz@embedded-shell:~$ [PKG] $resultMsg")
+                                                  logs.add(shellCheck.trimEnd())
+                                                  onOpenTerminal()
+                                              }
+                                          }
+                                      },
+                                      colors = ButtonDefaults.buttonColors(containerColor = NeonGreen),
+                                      modifier = Modifier.fillMaxWidth()
+                                  ) {
+                                      Icon(
+                                          Icons.Default.Download,
+                                          contentDescription = null,
+                                          tint = Color.Black,
+                                          modifier = Modifier.size(18.dp)
+                                      )
+                                      Spacer(Modifier.width(6.dp))
+                                      Text(
+                                          "Download & Setup in Embedded Shell",
+                                          color = Color.Black,
+                                          fontWeight = FontWeight.Bold,
+                                          fontSize = 12.sp
+                                      )
+                                  }
+                              }
+                          }
+                      }
+                  }
+              }
+          }
+
+          fun downloadToFile(urlStr: String, outFile: File) {
+              val url = URL(urlStr)
+              val conn = (url.openConnection() as HttpURLConnection).apply {
+                  instanceFollowRedirects = true
+                  connectTimeout = 15000
+                  readTimeout = 30000
+                  requestMethod = "GET"
+              }
+              conn.connect()
+              if (conn.responseCode !in 200..299) {
+                  throw RuntimeException("HTTP ${conn.responseCode}")
+              }
+              conn.inputStream.use { input ->
+                  FileOutputStream(outFile).use { output ->
+                      val buffer = ByteArray(8192)
+                      while (true) {
+                          val read = input.read(buffer)
+                          if (read == -1) break
+                          output.write(buffer, 0, read)
+                      }
+                      output.flush()
+                  }
+              }
+              conn.disconnect()
+          }
+          EOF
+
+      - name: Generate Gradle Wrapper
+        run: |
+          gradle wrapper --gradle-version 8.5 --distribution-type bin
+          chmod +x gradlew
+
+      - name: Build Debug APK with NDK & Compose
+        run: ./gradlew assembleDebug --stacktrace
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Raaz-Toolkit-Embedded-Terminal-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
