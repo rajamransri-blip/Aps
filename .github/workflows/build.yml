@@ -52,6 +52,12 @@ jobs:
           include(":app")
           EOF
 
+          # Enable AndroidX for the AndroidX/Compose dependencies below.
+          cat << 'EOF' > gradle.properties
+          android.useAndroidX=true
+          android.enableJetifier=true
+          EOF
+
           # 2. Root build.gradle.kts
           cat << 'EOF' > build.gradle.kts
           plugins {
