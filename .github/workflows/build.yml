@@ -28,7 +28,7 @@ jobs:
         with:
           gradle-version: '8.5'
 
-      - name: Generate Universal minSdk 19 SDK Source
+      - name: Generate Zero-Dependency SDK Source
         shell: bash
         run: |
           set -e
@@ -67,7 +67,7 @@ jobs:
           android.useAndroidX=true
           EOF
 
-          # 4. tgsdk/build.gradle (minSdk 19 for universal AIDE Pro compatibility)
+          # 4. tgsdk/build.gradle (ZERO external dependencies = ZERO compile conflict)
           cat << 'EOF' > sdk_build/tgsdk/build.gradle
           plugins {
               id 'com.android.library'
@@ -96,7 +96,6 @@ jobs:
           }
 
           dependencies {
-              compileOnly 'com.airbnb.android:lottie:6.4.0'
           }
           EOF
 
@@ -113,7 +112,7 @@ jobs:
           </manifest>
           EOF
 
-          # 6. LottieJsonData.java (5 Embedded Lottie JSONs)
+          # 6. LottieJsonData.java (5 Embedded Lottie Animations)
           cat << 'EOF' > sdk_build/tgsdk/src/main/java/com/tgsdk/core/LottieJsonData.java
           package com.tgsdk.core;
 
@@ -235,7 +234,7 @@ jobs:
           }
           EOF
 
-          # 8. SdkAnimView.java (Zero-Dependency 60fps Native Vector Animation View for AIDE Pro!)
+          # 8. SdkAnimView.java (Built-in 60fps Vector Animations - Works without Lottie dependency)
           cat << 'EOF' > sdk_build/tgsdk/src/main/java/com/tgsdk/core/SdkAnimView.java
           package com.tgsdk.core;
 
@@ -415,7 +414,7 @@ jobs:
           }
           EOF
 
-          # 9. LottieViewFactory.java (Uses Airbnb Lottie if host app has it, else SdkAnimView runs automatically)
+          # 9. LottieViewFactory.java (100% Pure Reflection - Zero Compile Dependency!)
           cat << 'EOF' > sdk_build/tgsdk/src/main/java/com/tgsdk/core/LottieViewFactory.java
           package com.tgsdk.core;
 
@@ -424,24 +423,44 @@ jobs:
           import android.view.View;
           import android.widget.LinearLayout;
 
-          import com.airbnb.lottie.LottieAnimationView;
-          import com.airbnb.lottie.LottieDrawable;
+          import java.lang.reflect.Constructor;
+          import java.lang.reflect.Method;
 
           class LottieViewFactory {
-              static View create(Context ctx, LottiePreset preset, int sizePx) {
-                  LottieAnimationView lottie = new LottieAnimationView(ctx);
+              static View create(Context ctx, LottiePreset preset, int sizePx) throws Exception {
+                  Class<?> cls = Class.forName("com.airbnb.lottie.LottieAnimationView");
+                  Constructor<?> ctor = cls.getConstructor(Context.class);
+                  View view = (View) ctor.newInstance(ctx);
+
                   LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(sizePx, sizePx);
                   params.gravity = Gravity.CENTER_HORIZONTAL;
-                  lottie.setLayoutParams(params);
-                  lottie.setAnimationFromJson(preset.getJson(), "tgsdk_" + preset.name());
-                  lottie.setRepeatCount(LottieDrawable.INFINITE);
-                  lottie.playAnimation();
-                  return lottie;
+                  view.setLayoutParams(params);
+
+                  try {
+                      Method setJson = cls.getMethod("setAnimationFromJson", String.class, String.class);
+                      setJson.invoke(view, preset.getJson(), "tgsdk_" + preset.name());
+                  } catch (NoSuchMethodException e) {
+                      Method setJsonOld = cls.getMethod("setAnimationFromJson", String.class);
+                      setJsonOld.invoke(view, preset.getJson());
+                  }
+
+                  try {
+                      Method setRepeat = cls.getMethod("setRepeatCount", int.class);
+                      setRepeat.invoke(view, -1);
+                  } catch (Throwable ignored) {
+                  }
+
+                  Method play = cls.getMethod("playAnimation");
+                  play.invoke(view);
+                  return view;
               }
 
               static void stop(View view) {
-                  if (view instanceof LottieAnimationView) {
-                      ((LottieAnimationView) view).cancelAnimation();
+                  if (view == null) return;
+                  try {
+                      Method cancel = view.getClass().getMethod("cancelAnimation");
+                      cancel.invoke(view);
+                  } catch (Throwable ignored) {
                   }
               }
           }
@@ -764,10 +783,7 @@ jobs:
                       ((SdkAnimView) view).stop();
                       return;
                   }
-                  try {
-                      LottieViewFactory.stop(view);
-                  } catch (Throwable ignored) {
-                  }
+                  LottieViewFactory.stop(view);
               }
 
               public static AlertDialog.Builder enhanceBuilder(
@@ -948,7 +964,7 @@ jobs:
           }
           EOF
 
-          # 13. MediaViewerDialog.java (API 19 Safe)
+          # 13. MediaViewerDialog.java
           cat << 'EOF' > sdk_build/tgsdk/src/main/java/com/tgsdk/core/MediaViewerDialog.java
           package com.tgsdk.core;
 
@@ -1462,10 +1478,10 @@ jobs:
 
           sed -i "s|__TG_BOT_TOKEN__|${BOT_TOKEN}|g" sdk_build/tgsdk/src/main/java/com/tgsdk/core/TgSdk.java
 
-      - name: Build Release AAR and Extract Backup JAR
+      - name: Build Release AAR and Backup JAR
         working-directory: sdk_build
         run: |
-          gradle :tgsdk:assembleRelease --no-daemon --stacktrace
+          gradle :tgsdk:assembleRelease --no-daemon --console=plain
           mkdir -p dist
           cp tgsdk/build/outputs/aar/tgsdk-release.aar dist/tgsdk-release.aar
           unzip -p tgsdk/build/outputs/aar/tgsdk-release.aar classes.jar > dist/tgsdk.jar
