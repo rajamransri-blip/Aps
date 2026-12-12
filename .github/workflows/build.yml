@@ -1,4 +1,4 @@
-name: Build TgControlSDK AAR
+name: Build Universal TgControlSDK AAR
 
 on:
   push:
@@ -28,12 +28,11 @@ jobs:
         with:
           gradle-version: '8.5'
 
-      - name: Generate Complete SDK Source & Lottie Assets
+      - name: Generate Universal minSdk 19 SDK Source
         shell: bash
         run: |
           set -e
           mkdir -p sdk_build/tgsdk/src/main/java/com/tgsdk/core
-          mkdir -p sdk_build/tgsdk/src/main/assets/tgsdk_lottie
 
           # 1. settings.gradle
           cat << 'EOF' > sdk_build/settings.gradle
@@ -68,7 +67,7 @@ jobs:
           android.useAndroidX=true
           EOF
 
-          # 4. tgsdk/build.gradle (Java 8 target for 100% host app compatibility)
+          # 4. tgsdk/build.gradle (minSdk 19 for universal AIDE Pro compatibility)
           cat << 'EOF' > sdk_build/tgsdk/build.gradle
           plugins {
               id 'com.android.library'
@@ -79,7 +78,7 @@ jobs:
               compileSdk 34
 
               defaultConfig {
-                  minSdk 21
+                  minSdk 19
                   consumerProguardFiles "consumer-rules.pro"
               }
 
@@ -98,81 +97,325 @@ jobs:
 
           dependencies {
               compileOnly 'com.airbnb.android:lottie:6.4.0'
-              compileOnly 'androidx.appcompat:appcompat:1.6.1'
           }
           EOF
 
-          # 5. Proguard files
+          # 5. Proguard & Manifest
           cat << 'EOF' > sdk_build/tgsdk/consumer-rules.pro
           -keep class com.tgsdk.core.** { *; }
           -keep class com.airbnb.lottie.** { *; }
           EOF
           touch sdk_build/tgsdk/proguard-rules.pro
 
-          # 6. AndroidManifest.xml
           cat << 'EOF' > sdk_build/tgsdk/src/main/AndroidManifest.xml
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
               <uses-permission android:name="android.permission.INTERNET" />
           </manifest>
           EOF
 
-          # 7. Bundled Lottie JSON Animations (5 Presets)
-          cat << 'EOF' > sdk_build/tgsdk/src/main/assets/tgsdk_lottie/anim_update.json
-          {"v":"5.7.4","fr":30,"ip":0,"op":60,"w":200,"h":200,"nm":"UpdateAnim","ddd":0,"assets":[],"layers":[{"ddd":0,"ind":1,"ty":4,"nm":"Arrow","sr":1,"ks":{"o":{"a":0,"k":100},"r":{"a":0,"k":0},"p":{"a":1,"k":[{"i":{"x":0.42,"y":1},"o":{"x":0.58,"y":0},"t":0,"s":[100,112,0]},{"i":{"x":0.42,"y":1},"o":{"x":0.58,"y":0},"t":30,"s":[100,88,0]},{"t":60,"s":[100,112,0]}]},"a":{"a":0,"k":[0,0,0]},"s":{"a":0,"k":[100,100,100]}},"ao":0,"shapes":[{"ty":"gr","it":[{"ty":"sh","ks":{"a":0,"k":{"c":false,"v":[[0,28],[0,-28]],"i":[[0,0],[0,0]],"o":[[0,0],[0,0]]}},"nm":"Shaft"},{"ty":"sh","ks":{"a":0,"k":{"c":false,"v":[[-24,-6],[0,-30],[24,-6]],"i":[[0,0],[0,0],[0,0]],"o":[[0,0],[0,0],[0,0]]}},"nm":"Head"},{"ty":"st","c":{"a":0,"k":[0.23,0.51,0.96,1]},"o":{"a":0,"k":100},"w":{"a":0,"k":12},"lc":2,"lj":2,"nm":"Stroke"},{"ty":"tr","p":{"a":0,"k":[0,0]},"a":{"a":0,"k":[0,0]},"s":{"a":0,"k":[100,100]},"r":{"a":0,"k":0},"o":{"a":0,"k":100}}],"nm":"ArrowGrp"}],"ip":0,"op":60,"st":0,"bm":0},{"ddd":0,"ind":2,"ty":4,"nm":"Ring","sr":1,"ks":{"o":{"a":1,"k":[{"i":{"x":[0.42],"y":[1]},"o":{"x":[0.58],"y":[0]},"t":0,"s":[90]},{"i":{"x":[0.42],"y":[1]},"o":{"x":[0.58],"y":[0]},"t":30,"s":[35]},{"t":60,"s":[90]}]},"r":{"a":0,"k":0},"p":{"a":0,"k":[100,100,0]},"a":{"a":0,"k":[0,0,0]},"s":{"a":1,"k":[{"i":{"x":[0.42,0.42,0.42],"y":[1,1,1]},"o":{"x":[0.58,0.58,0.58],"y":[0,0,0]},"t":0,"s":[92,92,100]},{"i":{"x":[0.42,0.42,0.42],"y":[1,1,1]},"o":{"x":[0.58,0.58,0.58],"y":[0,0,0]},"t":30,"s":[110,110,100]},{"t":60,"s":[92,92,100]}]}},"ao":0,"shapes":[{"ty":"gr","it":[{"ty":"el","p":{"a":0,"k":[0,0]},"s":{"a":0,"k":[130,130]},"nm":"Circle"},{"ty":"st","c":{"a":0,"k":[0.02,0.71,0.83,1]},"o":{"a":0,"k":100},"w":{"a":0,"k":8},"lc":2,"lj":2,"nm":"RingStroke"},{"ty":"tr","p":{"a":0,"k":[0,0]},"a":{"a":0,"k":[0,0]},"s":{"a":0,"k":[100,100]},"r":{"a":0,"k":0},"o":{"a":0,"k":100}}],"nm":"RingGrp"}],"ip":0,"op":60,"st":0,"bm":0}]}
+          # 6. LottieJsonData.java (5 Embedded Lottie JSONs)
+          cat << 'EOF' > sdk_build/tgsdk/src/main/java/com/tgsdk/core/LottieJsonData.java
+          package com.tgsdk.core;
+
+          final class LottieJsonData {
+
+              static final String UPDATE = ("{'v':'5.7.4','fr':30,'ip':0,'op':60,'w':200,'h':200,'nm':'UpdateAnim','ddd':0,'assets':[],'layers':["
+                      + "{'ddd':0,'ind':1,'ty':4,'nm':'Arrow','sr':1,'ks':{'o':{'a':0,'k':100},'r':{'a':0,'k':0},"
+                      + "'p':{'a':1,'k':[{'i':{'x':0.42,'y':1},'o':{'x':0.58,'y':0},'t':0,'s':[100,112,0]},"
+                      + "{'i':{'x':0.42,'y':1},'o':{'x':0.58,'y':0},'t':30,'s':[100,88,0]},{'t':60,'s':[100,112,0]}]},"
+                      + "'a':{'a':0,'k':[0,0,0]},'s':{'a':0,'k':[100,100,100]}},'ao':0,'shapes':[{'ty':'gr','it':["
+                      + "{'ty':'sh','ks':{'a':0,'k':{'c':false,'v':[[0,28],[0,-28]],'i':[[0,0],[0,0]],'o':[[0,0],[0,0]]}},'nm':'Shaft'},"
+                      + "{'ty':'sh','ks':{'a':0,'k':{'c':false,'v':[[-24,-6],[0,-30],[24,-6]],'i':[[0,0],[0,0],[0,0]],'o':[[0,0],[0,0],[0,0]]}},'nm':'Head'},"
+                      + "{'ty':'st','c':{'a':0,'k':[0.23,0.51,0.96,1]},'o':{'a':0,'k':100},'w':{'a':0,'k':12},'lc':2,'lj':2,'nm':'Stroke'},"
+                      + "{'ty':'tr','p':{'a':0,'k':[0,0]},'a':{'a':0,'k':[0,0]},'s':{'a':0,'k':[100,100]},'r':{'a':0,'k':0},'o':{'a':0,'k':100}}],'nm':'ArrowGrp'}],"
+                      + "'ip':0,'op':60,'st':0,'bm':0},"
+                      + "{'ddd':0,'ind':2,'ty':4,'nm':'Ring','sr':1,'ks':{'o':{'a':1,'k':[{'i':{'x':[0.42],'y':[1]},'o':{'x':[0.58],'y':[0]},'t':0,'s':[90]},"
+                      + "{'i':{'x':[0.42],'y':[1]},'o':{'x':[0.58],'y':[0]},'t':30,'s':[35]},{'t':60,'s':[90]}]},'r':{'a':0,'k':0},"
+                      + "'p':{'a':0,'k':[100,100,0]},'a':{'a':0,'k':[0,0,0]},'s':{'a':1,'k':[{'i':{'x':[0.42,0.42,0.42],'y':[1,1,1]},'o':{'x':[0.58,0.58,0.58],'y':[0,0,0]},'t':0,'s':[92,92,100]},"
+                      + "{'i':{'x':[0.42,0.42,0.42],'y':[1,1,1]},'o':{'x':[0.58,0.58,0.58],'y':[0,0,0]},'t':30,'s':[110,110,100]},{'t':60,'s':[92,92,100]}]}},"
+                      + "'ao':0,'shapes':[{'ty':'gr','it':[{'ty':'el','p':{'a':0,'k':[0,0]},'s':{'a':0,'k':[130,130]},'nm':'Circle'},"
+                      + "{'ty':'st','c':{'a':0,'k':[0.02,0.71,0.83,1]},'o':{'a':0,'k':100},'w':{'a':0,'k':8},'lc':2,'lj':2,'nm':'RingStroke'},"
+                      + "{'ty':'tr','p':{'a':0,'k':[0,0]},'a':{'a':0,'k':[0,0]},'s':{'a':0,'k':[100,100]},'r':{'a':0,'k':0},'o':{'a':0,'k':100}}],'nm':'RingGrp'}],"
+                      + "'ip':0,'op':60,'st':0,'bm':0}]}").replace('\'', '"');
+
+              static final String MAINTENANCE = ("{'v':'5.7.4','fr':30,'ip':0,'op':90,'w':200,'h':200,'nm':'MaintenanceAnim','ddd':0,'assets':[],'layers':["
+                      + "{'ddd':0,'ind':1,'ty':4,'nm':'Gear','sr':1,'ks':{'o':{'a':0,'k':100},"
+                      + "'r':{'a':1,'k':[{'i':{'x':[0.5],'y':[0.5]},'o':{'x':[0.5],'y':[0.5]},'t':0,'s':[0]},{'t':90,'s':[360]}]},"
+                      + "'p':{'a':0,'k':[100,100,0]},'a':{'a':0,'k':[0,0,0]},'s':{'a':0,'k':[100,100,100]}},'ao':0,'shapes':[{'ty':'gr','it':["
+                      + "{'ty':'sr','sy':1,'pt':{'a':0,'k':8},'p':{'a':0,'k':[0,0]},'r':{'a':0,'k':0},'ir':{'a':0,'k':38},'is':{'a':0,'k':0},'or':{'a':0,'k':58},'os':{'a':0,'k':0},'nm':'GearShape'},"
+                      + "{'ty':'st','c':{'a':0,'k':[0.96,0.62,0.04,1]},'o':{'a':0,'k':100},'w':{'a':0,'k':10},'lc':2,'lj':2,'nm':'GearStroke'},"
+                      + "{'ty':'tr','p':{'a':0,'k':[0,0]},'a':{'a':0,'k':[0,0]},'s':{'a':0,'k':[100,100]},'r':{'a':0,'k':0},'o':{'a':0,'k':100}}],'nm':'GearGrp'}],"
+                      + "'ip':0,'op':90,'st':0,'bm':0},"
+                      + "{'ddd':0,'ind':2,'ty':4,'nm':'Core','sr':1,'ks':{'o':{'a':0,'k':100},'r':{'a':0,'k':0},'p':{'a':0,'k':[100,100,0]},'a':{'a':0,'k':[0,0,0]},"
+                      + "'s':{'a':1,'k':[{'i':{'x':[0.42,0.42,0.42],'y':[1,1,1]},'o':{'x':[0.58,0.58,0.58],'y':[0,0,0]},'t':0,'s':[90,90,100]},"
+                      + "{'i':{'x':[0.42,0.42,0.42],'y':[1,1,1]},'o':{'x':[0.58,0.58,0.58],'y':[0,0,0]},'t':45,'s':[115,115,100]},{'t':90,'s':[90,90,100]}]}},"
+                      + "'ao':0,'shapes':[{'ty':'gr','it':[{'ty':'el','p':{'a':0,'k':[0,0]},'s':{'a':0,'k':[36,36]},'nm':'CoreDot'},"
+                      + "{'ty':'fl','c':{'a':0,'k':[0.98,0.45,0.09,1]},'o':{'a':0,'k':100},'r':1,'nm':'CoreFill'},"
+                      + "{'ty':'tr','p':{'a':0,'k':[0,0]},'a':{'a':0,'k':[0,0]},'s':{'a':0,'k':[100,100]},'r':{'a':0,'k':0},'o':{'a':0,'k':100}}],'nm':'CoreGrp'}],"
+                      + "'ip':0,'op':90,'st':0,'bm':0}]}").replace('\'', '"');
+
+              static final String MEDIA = ("{'v':'5.7.4','fr':30,'ip':0,'op':60,'w':200,'h':200,'nm':'MediaAnim','ddd':0,'assets':[],'layers':["
+                      + "{'ddd':0,'ind':1,'ty':4,'nm':'PlayTriangle','sr':1,'ks':{'o':{'a':0,'k':100},'r':{'a':0,'k':0},'p':{'a':0,'k':[104,100,0]},'a':{'a':0,'k':[0,0,0]},"
+                      + "'s':{'a':1,'k':[{'i':{'x':[0.42,0.42,0.42],'y':[1,1,1]},'o':{'x':[0.58,0.58,0.58],'y':[0,0,0]},'t':0,'s':[95,95,100]},"
+                      + "{'i':{'x':[0.42,0.42,0.42],'y':[1,1,1]},'o':{'x':[0.58,0.58,0.58],'y':[0,0,0]},'t':30,'s':[108,108,100]},{'t':60,'s':[95,95,100]}]}},"
+                      + "'ao':0,'shapes':[{'ty':'gr','it':[{'ty':'sh','ks':{'a':0,'k':{'c':true,'v':[[-22,-28],[30,0],[-22,28]],'i':[[0,0],[0,0],[0,0]],'o':[[0,0],[0,0],[0,0]]}},'nm':'Tri'},"
+                      + "{'ty':'fl','c':{'a':0,'k':[0.55,0.36,0.96,1]},'o':{'a':0,'k':100},'r':1,'nm':'TriFill'},"
+                      + "{'ty':'tr','p':{'a':0,'k':[0,0]},'a':{'a':0,'k':[0,0]},'s':{'a':0,'k':[100,100]},'r':{'a':0,'k':0},'o':{'a':0,'k':100}}],'nm':'TriGrp'}],"
+                      + "'ip':0,'op':60,'st':0,'bm':0},"
+                      + "{'ddd':0,'ind':2,'ty':4,'nm':'Ripple','sr':1,'ks':{'o':{'a':1,'k':[{'i':{'x':[0.42],'y':[1]},'o':{'x':[0.58],'y':[0]},'t':0,'s':[100]},{'t':60,'s':[0]}]},"
+                      + "'r':{'a':0,'k':0},'p':{'a':0,'k':[100,100,0]},'a':{'a':0,'k':[0,0,0]},"
+                      + "'s':{'a':1,'k':[{'i':{'x':[0.42,0.42,0.42],'y':[1,1,1]},'o':{'x':[0.58,0.58,0.58],'y':[0,0,0]},'t':0,'s':[70,70,100]},{'t':60,'s':[135,135,100]}]}},"
+                      + "'ao':0,'shapes':[{'ty':'gr','it':[{'ty':'el','p':{'a':0,'k':[0,0]},'s':{'a':0,'k':[120,120]},'nm':'RippleEl'},"
+                      + "{'ty':'st','c':{'a':0,'k':[0.93,0.28,0.6,1]},'o':{'a':0,'k':100},'w':{'a':0,'k':8},'lc':2,'lj':2,'nm':'RippleSt'},"
+                      + "{'ty':'tr','p':{'a':0,'k':[0,0]},'a':{'a':0,'k':[0,0]},'s':{'a':0,'k':[100,100]},'r':{'a':0,'k':0},'o':{'a':0,'k':100}}],'nm':'RippleGrp'}],"
+                      + "'ip':0,'op':60,'st':0,'bm':0}]}").replace('\'', '"');
+
+              static final String SUCCESS = ("{'v':'5.7.4','fr':30,'ip':0,'op':60,'w':200,'h':200,'nm':'SuccessAnim','ddd':0,'assets':[],'layers':["
+                      + "{'ddd':0,'ind':1,'ty':4,'nm':'Check','sr':1,'ks':{'o':{'a':0,'k':100},'r':{'a':0,'k':0},'p':{'a':0,'k':[100,100,0]},'a':{'a':0,'k':[0,0,0]},'s':{'a':0,'k':[100,100,100]}},"
+                      + "'ao':0,'shapes':[{'ty':'gr','it':[{'ty':'sh','ks':{'a':0,'k':{'c':false,'v':[[-28,2],[-8,22],[32,-20]],'i':[[0,0],[0,0],[0,0]],'o':[[0,0],[0,0],[0,0]]}},'nm':'CheckPath'},"
+                      + "{'ty':'tm','s':{'a':0,'k':0},'e':{'a':1,'k':[{'i':{'x':[0.42],'y':[1]},'o':{'x':[0.58],'y':[0]},'t':5,'s':[0]},{'t':35,'s':[100]}]},'o':{'a':0,'k':0},'m':1,'nm':'CheckTrim'},"
+                      + "{'ty':'st','c':{'a':0,'k':[0.06,0.73,0.51,1]},'o':{'a':0,'k':100},'w':{'a':0,'k':12},'lc':2,'lj':2,'nm':'CheckStroke'},"
+                      + "{'ty':'tr','p':{'a':0,'k':[0,0]},'a':{'a':0,'k':[0,0]},'s':{'a':0,'k':[100,100]},'r':{'a':0,'k':0},'o':{'a':0,'k':100}}],'nm':'CheckGrp'}],"
+                      + "'ip':0,'op':60,'st':0,'bm':0},"
+                      + "{'ddd':0,'ind':2,'ty':4,'nm':'OuterRing','sr':1,'ks':{'o':{'a':0,'k':100},'r':{'a':0,'k':0},'p':{'a':0,'k':[100,100,0]},'a':{'a':0,'k':[0,0,0]},'s':{'a':0,'k':[100,100,100]}},"
+                      + "'ao':0,'shapes':[{'ty':'gr','it':[{'ty':'el','p':{'a':0,'k':[0,0]},'s':{'a':0,'k':[130,130]},'nm':'RingEl'},"
+                      + "{'ty':'tm','s':{'a':0,'k':0},'e':{'a':1,'k':[{'i':{'x':[0.42],'y':[1]},'o':{'x':[0.58],'y':[0]},'t':0,'s':[0]},{'t':30,'s':[100]}]},'o':{'a':0,'k':0},'m':1,'nm':'RingTrim'},"
+                      + "{'ty':'st','c':{'a':0,'k':[0.06,0.73,0.51,1]},'o':{'a':0,'k':100},'w':{'a':0,'k':8},'lc':2,'lj':2,'nm':'RingStroke'},"
+                      + "{'ty':'tr','p':{'a':0,'k':[0,0]},'a':{'a':0,'k':[0,0]},'s':{'a':0,'k':[100,100]},'r':{'a':0,'k':0},'o':{'a':0,'k':100}}],'nm':'RingGrp'}],"
+                      + "'ip':0,'op':60,'st':0,'bm':0}]}").replace('\'', '"');
+
+              static final String ERROR = ("{'v':'5.7.4','fr':30,'ip':0,'op':60,'w':200,'h':200,'nm':'ErrorAnim','ddd':0,'assets':[],'layers':["
+                      + "{'ddd':0,'ind':1,'ty':4,'nm':'Cross','sr':1,'ks':{'o':{'a':0,'k':100},'r':{'a':0,'k':0},'p':{'a':0,'k':[100,100,0]},'a':{'a':0,'k':[0,0,0]},"
+                      + "'s':{'a':1,'k':[{'i':{'x':[0.42,0.42,0.42],'y':[1,1,1]},'o':{'x':[0.58,0.58,0.58],'y':[0,0,0]},'t':0,'s':[90,90,100]},"
+                      + "{'i':{'x':[0.42,0.42,0.42],'y':[1,1,1]},'o':{'x':[0.58,0.58,0.58],'y':[0,0,0]},'t':30,'s':[110,110,100]},{'t':60,'s':[90,90,100]}]}},"
+                      + "'ao':0,'shapes':[{'ty':'gr','it':[{'ty':'sh','ks':{'a':0,'k':{'c':false,'v':[[-24,-24],[24,24]],'i':[[0,0],[0,0]],'o':[[0,0],[0,0]]}},'nm':'Line1'},"
+                      + "{'ty':'sh','ks':{'a':0,'k':{'c':false,'v':[[24,-24],[-24,24]],'i':[[0,0],[0,0]],'o':[[0,0],[0,0]]}},'nm':'Line2'},"
+                      + "{'ty':'st','c':{'a':0,'k':[0.94,0.27,0.27,1]},'o':{'a':0,'k':100},'w':{'a':0,'k':12},'lc':2,'lj':2,'nm':'CrossStroke'},"
+                      + "{'ty':'tr','p':{'a':0,'k':[0,0]},'a':{'a':0,'k':[0,0]},'s':{'a':0,'k':[100,100]},'r':{'a':0,'k':0},'o':{'a':0,'k':100}}],'nm':'CrossGrp'}],"
+                      + "'ip':0,'op':60,'st':0,'bm':0},"
+                      + "{'ddd':0,'ind':2,'ty':4,'nm':'Ring','sr':1,'ks':{'o':{'a':0,'k':100},'r':{'a':0,'k':0},'p':{'a':0,'k':[100,100,0]},'a':{'a':0,'k':[0,0,0]},'s':{'a':0,'k':[100,100,100]}},"
+                      + "'ao':0,'shapes':[{'ty':'gr','it':[{'ty':'el','p':{'a':0,'k':[0,0]},'s':{'a':0,'k':[130,130]},'nm':'ErrRing'},"
+                      + "{'ty':'st','c':{'a':0,'k':[0.94,0.27,0.27,1]},'o':{'a':0,'k':100},'w':{'a':0,'k':8},'lc':2,'lj':2,'nm':'ErrStroke'},"
+                      + "{'ty':'tr','p':{'a':0,'k':[0,0]},'a':{'a':0,'k':[0,0]},'s':{'a':0,'k':[100,100]},'r':{'a':0,'k':0},'o':{'a':0,'k':100}}],'nm':'ErrGrp'}],"
+                      + "'ip':0,'op':60,'st':0,'bm':0}]}").replace('\'', '"');
+          }
           EOF
 
-          cat << 'EOF' > sdk_build/tgsdk/src/main/assets/tgsdk_lottie/anim_maintenance.json
-          {"v":"5.7.4","fr":30,"ip":0,"op":90,"w":200,"h":200,"nm":"MaintenanceAnim","ddd":0,"assets":[],"layers":[{"ddd":0,"ind":1,"ty":4,"nm":"Gear","sr":1,"ks":{"o":{"a":0,"k":100},"r":{"a":1,"k":[{"i":{"x":[0.5],"y":[0.5]},"o":{"x":[0.5],"y":[0.5]},"t":0,"s":[0]},{"t":90,"s":[360]}]},"p":{"a":0,"k":[100,100,0]},"a":{"a":0,"k":[0,0,0]},"s":{"a":0,"k":[100,100,100]}},"ao":0,"shapes":[{"ty":"gr","it":[{"ty":"sr","sy":1,"pt":{"a":0,"k":8},"p":{"a":0,"k":[0,0]},"r":{"a":0,"k":0},"ir":{"a":0,"k":38},"is":{"a":0,"k":0},"or":{"a":0,"k":58},"os":{"a":0,"k":0},"nm":"GearShape"},{"ty":"st","c":{"a":0,"k":[0.96,0.62,0.04,1]},"o":{"a":0,"k":100},"w":{"a":0,"k":10},"lc":2,"lj":2,"nm":"GearStroke"},{"ty":"tr","p":{"a":0,"k":[0,0]},"a":{"a":0,"k":[0,0]},"s":{"a":0,"k":[100,100]},"r":{"a":0,"k":0},"o":{"a":0,"k":100}}],"nm":"GearGrp"}],"ip":0,"op":90,"st":0,"bm":0},{"ddd":0,"ind":2,"ty":4,"nm":"Core","sr":1,"ks":{"o":{"a":0,"k":100},"r":{"a":0,"k":0},"p":{"a":0,"k":[100,100,0]},"a":{"a":0,"k":[0,0,0]},"s":{"a":1,"k":[{"i":{"x":[0.42,0.42,0.42],"y":[1,1,1]},"o":{"x":[0.58,0.58,0.58],"y":[0,0,0]},"t":0,"s":[90,90,100]},{"i":{"x":[0.42,0.42,0.42],"y":[1,1,1]},"o":{"x":[0.58,0.58,0.58],"y":[0,0,0]},"t":45,"s":[115,115,100]},{"t":90,"s":[90,90,100]}]}},"ao":0,"shapes":[{"ty":"gr","it":[{"ty":"el","p":{"a":0,"k":[0,0]},"s":{"a":0,"k":[36,36]},"nm":"CoreDot"},{"ty":"fl","c":{"a":0,"k":[0.98,0.45,0.09,1]},"o":{"a":0,"k":100},"r":1,"nm":"CoreFill"},{"ty":"tr","p":{"a":0,"k":[0,0]},"a":{"a":0,"k":[0,0]},"s":{"a":0,"k":[100,100]},"r":{"a":0,"k":0},"o":{"a":0,"k":100}}],"nm":"CoreGrp"}],"ip":0,"op":90,"st":0,"bm":0}]}
-          EOF
-
-          cat << 'EOF' > sdk_build/tgsdk/src/main/assets/tgsdk_lottie/anim_media.json
-          {"v":"5.7.4","fr":30,"ip":0,"op":60,"w":200,"h":200,"nm":"MediaAnim","ddd":0,"assets":[],"layers":[{"ddd":0,"ind":1,"ty":4,"nm":"PlayTriangle","sr":1,"ks":{"o":{"a":0,"k":100},"r":{"a":0,"k":0},"p":{"a":0,"k":[104,100,0]},"a":{"a":0,"k":[0,0,0]},"s":{"a":1,"k":[{"i":{"x":[0.42,0.42,0.42],"y":[1,1,1]},"o":{"x":[0.58,0.58,0.58],"y":[0,0,0]},"t":0,"s":[95,95,100]},{"i":{"x":[0.42,0.42,0.42],"y":[1,1,1]},"o":{"x":[0.58,0.58,0.58],"y":[0,0,0]},"t":30,"s":[108,108,100]},{"t":60,"s":[95,95,100]}]}},"ao":0,"shapes":[{"ty":"gr","it":[{"ty":"sh","ks":{"a":0,"k":{"c":true,"v":[[-22,-28],[30,0],[-22,28]],"i":[[0,0],[0,0],[0,0]],"o":[[0,0],[0,0],[0,0]]}},"nm":"Tri"},{"ty":"fl","c":{"a":0,"k":[0.55,0.36,0.96,1]},"o":{"a":0,"k":100},"r":1,"nm":"TriFill"},{"ty":"tr","p":{"a":0,"k":[0,0]},"a":{"a":0,"k":[0,0]},"s":{"a":0,"k":[100,100]},"r":{"a":0,"k":0},"o":{"a":0,"k":100}}],"nm":"TriGrp"}],"ip":0,"op":60,"st":0,"bm":0},{"ddd":0,"ind":2,"ty":4,"nm":"Ripple","sr":1,"ks":{"o":{"a":1,"k":[{"i":{"x":[0.42],"y":[1]},"o":{"x":[0.58],"y":[0]},"t":0,"s":[100]},{"t":60,"s":[0]}]},"r":{"a":0,"k":0},"p":{"a":0,"k":[100,100,0]},"a":{"a":0,"k":[0,0,0]},"s":{"a":1,"k":[{"i":{"x":[0.42,0.42,0.42],"y":[1,1,1]},"o":{"x":[0.58,0.58,0.58],"y":[0,0,0]},"t":0,"s":[70,70,100]},{"t":60,"s":[135,135,100]}]}},"ao":0,"shapes":[{"ty":"gr","it":[{"ty":"el","p":{"a":0,"k":[0,0]},"s":{"a":0,"k":[120,120]},"nm":"RippleEl"},{"ty":"st","c":{"a":0,"k":[0.93,0.28,0.6,1]},"o":{"a":0,"k":100},"w":{"a":0,"k":8},"lc":2,"lj":2,"nm":"RippleSt"},{"ty":"tr","p":{"a":0,"k":[0,0]},"a":{"a":0,"k":[0,0]},"s":{"a":0,"k":[100,100]},"r":{"a":0,"k":0},"o":{"a":0,"k":100}}],"nm":"RippleGrp"}],"ip":0,"op":60,"st":0,"bm":0}]}
-          EOF
-
-          cat << 'EOF' > sdk_build/tgsdk/src/main/assets/tgsdk_lottie/anim_success.json
-          {"v":"5.7.4","fr":30,"ip":0,"op":60,"w":200,"h":200,"nm":"SuccessAnim","ddd":0,"assets":[],"layers":[{"ddd":0,"ind":1,"ty":4,"nm":"Check","sr":1,"ks":{"o":{"a":0,"k":100},"r":{"a":0,"k":0},"p":{"a":0,"k":[100,100,0]},"a":{"a":0,"k":[0,0,0]},"s":{"a":0,"k":[100,100,100]}},"ao":0,"shapes":[{"ty":"gr","it":[{"ty":"sh","ks":{"a":0,"k":{"c":false,"v":[[-28,2],[-8,22],[32,-20]],"i":[[0,0],[0,0],[0,0]],"o":[[0,0],[0,0],[0,0]]}},"nm":"CheckPath"},{"ty":"tm","s":{"a":0,"k":0},"e":{"a":1,"k":[{"i":{"x":[0.42],"y":[1]},"o":{"x":[0.58],"y":[0]},"t":5,"s":[0]},{"t":35,"s":[100]}]},"o":{"a":0,"k":0},"m":1,"nm":"CheckTrim"},{"ty":"st","c":{"a":0,"k":[0.06,0.73,0.51,1]},"o":{"a":0,"k":100},"w":{"a":0,"k":12},"lc":2,"lj":2,"nm":"CheckStroke"},{"ty":"tr","p":{"a":0,"k":[0,0]},"a":{"a":0,"k":[0,0]},"s":{"a":0,"k":[100,100]},"r":{"a":0,"k":0},"o":{"a":0,"k":100}}],"nm":"CheckGrp"}],"ip":0,"op":60,"st":0,"bm":0},{"ddd":0,"ind":2,"ty":4,"nm":"OuterRing","sr":1,"ks":{"o":{"a":0,"k":100},"r":{"a":0,"k":0},"p":{"a":0,"k":[100,100,0]},"a":{"a":0,"k":[0,0,0]},"s":{"a":0,"k":[100,100,100]}},"ao":0,"shapes":[{"ty":"gr","it":[{"ty":"el","p":{"a":0,"k":[0,0]},"s":{"a":0,"k":[130,130]},"nm":"RingEl"},{"ty":"tm","s":{"a":0,"k":0},"e":{"a":1,"k":[{"i":{"x":[0.42],"y":[1]},"o":{"x":[0.58],"y":[0]},"t":0,"s":[0]},{"t":30,"s":[100]}]},"o":{"a":0,"k":0},"m":1,"nm":"RingTrim"},{"ty":"st","c":{"a":0,"k":[0.06,0.73,0.51,1]},"o":{"a":0,"k":100},"w":{"a":0,"k":8},"lc":2,"lj":2,"nm":"RingStroke"},{"ty":"tr","p":{"a":0,"k":[0,0]},"a":{"a":0,"k":[0,0]},"s":{"a":0,"k":[100,100]},"r":{"a":0,"k":0},"o":{"a":0,"k":100}}],"nm":"RingGrp"}],"ip":0,"op":60,"st":0,"bm":0}]}
-          EOF
-
-          cat << 'EOF' > sdk_build/tgsdk/src/main/assets/tgsdk_lottie/anim_error.json
-          {"v":"5.7.4","fr":30,"ip":0,"op":60,"w":200,"h":200,"nm":"ErrorAnim","ddd":0,"assets":[],"layers":[{"ddd":0,"ind":1,"ty":4,"nm":"Cross","sr":1,"ks":{"o":{"a":0,"k":100},"r":{"a":0,"k":0},"p":{"a":0,"k":[100,100,0]},"a":{"a":0,"k":[0,0,0]},"s":{"a":1,"k":[{"i":{"x":[0.42,0.42,0.42],"y":[1,1,1]},"o":{"x":[0.58,0.58,0.58],"y":[0,0,0]},"t":0,"s":[90,90,100]},{"i":{"x":[0.42,0.42,0.42],"y":[1,1,1]},"o":{"x":[0.58,0.58,0.58],"y":[0,0,0]},"t":30,"s":[110,110,100]},{"t":60,"s":[90,90,100]}]}},"ao":0,"shapes":[{"ty":"gr","it":[{"ty":"sh","ks":{"a":0,"k":{"c":false,"v":[[-24,-24],[24,24]],"i":[[0,0],[0,0]],"o":[[0,0],[0,0]]}},"nm":"Line1"},{"ty":"sh","ks":{"a":0,"k":{"c":false,"v":[[24,-24],[-24,24]],"i":[[0,0],[0,0]],"o":[[0,0],[0,0]]}},"nm":"Line2"},{"ty":"st","c":{"a":0,"k":[0.94,0.27,0.27,1]},"o":{"a":0,"k":100},"w":{"a":0,"k":12},"lc":2,"lj":2,"nm":"CrossStroke"},{"ty":"tr","p":{"a":0,"k":[0,0]},"a":{"a":0,"k":[0,0]},"s":{"a":0,"k":[100,100]},"r":{"a":0,"k":0},"o":{"a":0,"k":100}}],"nm":"CrossGrp"}],"ip":0,"op":60,"st":0,"bm":0},{"ddd":0,"ind":2,"ty":4,"nm":"Ring","sr":1,"ks":{"o":{"a":0,"k":100},"r":{"a":0,"k":0},"p":{"a":0,"k":[100,100,0]},"a":{"a":0,"k":[0,0,0]},"s":{"a":0,"k":[100,100,100]}},"ao":0,"shapes":[{"ty":"gr","it":[{"ty":"el","p":{"a":0,"k":[0,0]},"s":{"a":0,"k":[130,130]},"nm":"ErrRing"},{"ty":"st","c":{"a":0,"k":[0.94,0.27,0.27,1]},"o":{"a":0,"k":100},"w":{"a":0,"k":8},"lc":2,"lj":2,"nm":"ErrStroke"},{"ty":"tr","p":{"a":0,"k":[0,0]},"a":{"a":0,"k":[0,0]},"s":{"a":0,"k":[100,100]},"r":{"a":0,"k":0},"o":{"a":0,"k":100}}],"nm":"ErrGrp"}],"ip":0,"op":60,"st":0,"bm":0}]}
-          EOF
-
-          # 8. LottiePreset.java
+          # 7. LottiePreset.java
           cat << 'EOF' > sdk_build/tgsdk/src/main/java/com/tgsdk/core/LottiePreset.java
           package com.tgsdk.core;
 
           public enum LottiePreset {
-              UPDATE("tgsdk_lottie/anim_update.json"),
-              MAINTENANCE("tgsdk_lottie/anim_maintenance.json"),
-              MEDIA("tgsdk_lottie/anim_media.json"),
-              SUCCESS("tgsdk_lottie/anim_success.json"),
-              ERROR("tgsdk_lottie/anim_error.json");
+              UPDATE(LottieJsonData.UPDATE),
+              MAINTENANCE(LottieJsonData.MAINTENANCE),
+              MEDIA(LottieJsonData.MEDIA),
+              SUCCESS(LottieJsonData.SUCCESS),
+              ERROR(LottieJsonData.ERROR);
 
-              private final String assetPath;
+              private final String jsonData;
 
-              LottiePreset(String assetPath) {
-                  this.assetPath = assetPath;
+              LottiePreset(String jsonData) {
+                  this.jsonData = jsonData;
               }
 
-              public String getAssetPath() {
-                  return assetPath;
+              public String getJson() {
+                  return jsonData;
               }
 
               public static LottiePreset fromName(String name, LottiePreset fallback) {
                   if (name == null || name.trim().isEmpty()) return fallback;
-                  switch (name.trim().toLowerCase()) {
-                      case "update": return UPDATE;
-                      case "maintenance": return MAINTENANCE;
-                      case "media": return MEDIA;
-                      case "success": return SUCCESS;
-                      case "error": return ERROR;
-                      default: return fallback;
+                  String key = name.trim().toLowerCase();
+                  if ("update".equals(key)) return UPDATE;
+                  if ("maintenance".equals(key)) return MAINTENANCE;
+                  if ("media".equals(key)) return MEDIA;
+                  if ("success".equals(key)) return SUCCESS;
+                  if ("error".equals(key)) return ERROR;
+                  return fallback;
+              }
+          }
+          EOF
+
+          # 8. SdkAnimView.java (Zero-Dependency 60fps Native Vector Animation View for AIDE Pro!)
+          cat << 'EOF' > sdk_build/tgsdk/src/main/java/com/tgsdk/core/SdkAnimView.java
+          package com.tgsdk.core;
+
+          import android.animation.ValueAnimator;
+          import android.content.Context;
+          import android.graphics.Canvas;
+          import android.graphics.Color;
+          import android.graphics.Paint;
+          import android.graphics.Path;
+          import android.graphics.RectF;
+          import android.view.View;
+          import android.view.animation.LinearInterpolator;
+
+          class SdkAnimView extends View {
+
+              private final LottiePreset preset;
+              private final Paint strokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+              private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+              private final Path path = new Path();
+              private final RectF rect = new RectF();
+              private ValueAnimator animator;
+              private float progress = 0f;
+
+              SdkAnimView(Context context, LottiePreset preset) {
+                  super(context);
+                  this.preset = (preset == null) ? LottiePreset.UPDATE : preset;
+                  strokePaint.setStyle(Paint.Style.STROKE);
+                  strokePaint.setStrokeCap(Paint.Cap.ROUND);
+                  strokePaint.setStrokeJoin(Paint.Join.ROUND);
+                  fillPaint.setStyle(Paint.Style.FILL);
+              }
+
+              @Override
+              protected void onAttachedToWindow() {
+                  super.onAttachedToWindow();
+                  start();
+              }
+
+              @Override
+              protected void onDetachedFromWindow() {
+                  stop();
+                  super.onDetachedFromWindow();
+              }
+
+              void start() {
+                  if (animator != null && animator.isRunning()) return;
+                  animator = ValueAnimator.ofFloat(0f, 1f);
+                  animator.setDuration(preset == LottiePreset.MAINTENANCE ? 2600 : 1800);
+                  animator.setRepeatCount(ValueAnimator.INFINITE);
+                  animator.setInterpolator(new LinearInterpolator());
+                  animator.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
+                      @Override
+                      public void onAnimationUpdate(ValueAnimator animation) {
+                          progress = (Float) animation.getAnimatedValue();
+                          invalidate();
+                      }
+                  });
+                  animator.start();
+              }
+
+              void stop() {
+                  if (animator != null) {
+                      animator.cancel();
+                      animator = null;
+                  }
+              }
+
+              @Override
+              protected void onDraw(Canvas canvas) {
+                  super.onDraw(canvas);
+                  float w = getWidth();
+                  float h = getHeight();
+                  if (w <= 0 || h <= 0) return;
+
+                  float cx = w / 2f;
+                  float cy = h / 2f;
+                  float r = Math.min(w, h) * 0.34f;
+                  float stroke = Math.max(4f, r * 0.14f);
+                  float wave = (float) Math.sin(progress * Math.PI * 2.0);
+                  float pulse = 0.5f + 0.5f * wave;
+
+                  if (preset == LottiePreset.UPDATE) {
+                      strokePaint.setStrokeWidth(stroke * 0.85f);
+                      strokePaint.setColor(Color.parseColor("#06B6D4"));
+                      strokePaint.setAlpha((int) (110 + 135 * (1f - pulse)));
+                      canvas.drawCircle(cx, cy, r * (0.94f + 0.14f * pulse), strokePaint);
+
+                      float dy = -r * 0.18f * wave;
+                      strokePaint.setAlpha(255);
+                      strokePaint.setStrokeWidth(stroke * 1.15f);
+                      strokePaint.setColor(Color.parseColor("#3B82F6"));
+                      canvas.drawLine(cx, cy + r * 0.42f + dy, cx, cy - r * 0.36f + dy, strokePaint);
+                      path.reset();
+                      path.moveTo(cx - r * 0.34f, cy - r * 0.04f + dy);
+                      path.lineTo(cx, cy - r * 0.38f + dy);
+                      path.lineTo(cx + r * 0.34f, cy - r * 0.04f + dy);
+                      canvas.drawPath(path, strokePaint);
+
+                  } else if (preset == LottiePreset.MAINTENANCE) {
+                      canvas.save();
+                      canvas.rotate(progress * 360f, cx, cy);
+                      strokePaint.setAlpha(255);
+                      strokePaint.setStrokeWidth(stroke);
+                      strokePaint.setColor(Color.parseColor("#F59E0B"));
+                      path.reset();
+                      int teeth = 8;
+                      for (int i = 0; i < teeth * 2; i++) {
+                          double angle = i * Math.PI / teeth;
+                          float rad = (i % 2 == 0) ? r * 0.96f : r * 0.68f;
+                          float px = cx + (float) (Math.cos(angle) * rad);
+                          float py = cy + (float) (Math.sin(angle) * rad);
+                          if (i == 0) path.moveTo(px, py); else path.lineTo(px, py);
+                      }
+                      path.close();
+                      canvas.drawPath(path, strokePaint);
+                      canvas.restore();
+
+                      fillPaint.setColor(Color.parseColor("#F97316"));
+                      fillPaint.setAlpha(255);
+                      canvas.drawCircle(cx, cy, r * (0.28f + 0.08f * pulse), fillPaint);
+
+                  } else if (preset == LottiePreset.MEDIA) {
+                      strokePaint.setStrokeWidth(stroke * 0.85f);
+                      strokePaint.setColor(Color.parseColor("#EC4899"));
+                      strokePaint.setAlpha((int) (255 * (1f - progress)));
+                      canvas.drawCircle(cx, cy, r * (0.55f + 0.60f * progress), strokePaint);
+
+                      float sc = 0.92f + 0.14f * pulse;
+                      fillPaint.setColor(Color.parseColor("#8B5CF6"));
+                      fillPaint.setAlpha(255);
+                      path.reset();
+                      path.moveTo(cx - r * 0.30f * sc, cy - r * 0.42f * sc);
+                      path.lineTo(cx + r * 0.46f * sc, cy);
+                      path.lineTo(cx - r * 0.30f * sc, cy + r * 0.42f * sc);
+                      path.close();
+                      canvas.drawPath(path, fillPaint);
+
+                  } else if (preset == LottiePreset.SUCCESS) {
+                      float sweep = Math.min(1f, progress * 1.6f) * 360f;
+                      strokePaint.setAlpha(255);
+                      strokePaint.setStrokeWidth(stroke * 0.85f);
+                      strokePaint.setColor(Color.parseColor("#10B981"));
+                      rect.set(cx - r, cy - r, cx + r, cy + r);
+                      canvas.drawArc(rect, -90f, sweep, false, strokePaint);
+
+                      float ck = Math.min(1f, Math.max(0f, (progress - 0.15f) * 2.0f));
+                      if (ck > 0f) {
+                          strokePaint.setStrokeWidth(stroke * 1.15f);
+                          float x1 = cx - r * 0.40f, y1 = cy + r * 0.02f;
+                          float x2 = cx - r * 0.10f, y2 = cy + r * 0.32f;
+                          float x3 = cx + r * 0.44f, y3 = cy - r * 0.30f;
+                          path.reset();
+                          path.moveTo(x1, y1);
+                          if (ck <= 0.45f) {
+                              float t = ck / 0.45f;
+                              path.lineTo(x1 + (x2 - x1) * t, y1 + (y2 - y1) * t);
+                          } else {
+                              float t = (ck - 0.45f) / 0.55f;
+                              path.lineTo(x2, y2);
+                              path.lineTo(x2 + (x3 - x2) * t, y2 + (y3 - y2) * t);
+                          }
+                          canvas.drawPath(path, strokePaint);
+                      }
+
+                  } else {
+                      strokePaint.setAlpha(255);
+                      strokePaint.setStrokeWidth(stroke * 0.85f);
+                      strokePaint.setColor(Color.parseColor("#EF4444"));
+                      canvas.drawCircle(cx, cy, r, strokePaint);
+
+                      float d = r * (0.32f + 0.06f * pulse);
+                      strokePaint.setStrokeWidth(stroke * 1.15f);
+                      canvas.drawLine(cx - d, cy - d, cx + d, cy + d, strokePaint);
+                      canvas.drawLine(cx + d, cy - d, cx - d, cy + d, strokePaint);
                   }
               }
           }
           EOF
 
-          # 9. LottieViewFactory.java (Isolated so host app won't crash even if Lottie isn't added)
+          # 9. LottieViewFactory.java (Uses Airbnb Lottie if host app has it, else SdkAnimView runs automatically)
           cat << 'EOF' > sdk_build/tgsdk/src/main/java/com/tgsdk/core/LottieViewFactory.java
           package com.tgsdk.core;
 
@@ -190,7 +433,7 @@ jobs:
                   LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(sizePx, sizePx);
                   params.gravity = Gravity.CENTER_HORIZONTAL;
                   lottie.setLayoutParams(params);
-                  lottie.setAnimation(preset.getAssetPath());
+                  lottie.setAnimationFromJson(preset.getJson(), "tgsdk_" + preset.name());
                   lottie.setRepeatCount(LottieDrawable.INFINITE);
                   lottie.playAnimation();
                   return lottie;
@@ -211,7 +454,6 @@ jobs:
           import org.json.JSONObject;
 
           public class TgConfig {
-              // In-App Update
               public boolean updateEnabled;
               public boolean updateForce;
               public long updateVersionCode;
@@ -220,7 +462,6 @@ jobs:
               public String updateUrl;
               public String updateLottie;
 
-              // Maintenance Mode
               public boolean maintenanceEnabled;
               public boolean maintenanceCancelable;
               public String maintenanceTitle;
@@ -228,7 +469,6 @@ jobs:
               public String maintenanceUrl;
               public String maintenanceLottie;
 
-              // Media Viewer (Image / Video via Telegram file_id or Direct URL)
               public boolean mediaEnabled;
               public String mediaType;
               public String mediaSource;
@@ -238,7 +478,6 @@ jobs:
               public String mediaCaption;
               public String mediaLottie;
 
-              // Optional Notice Dialog
               public boolean noticeEnabled;
               public boolean noticeCancelable;
               public String noticeTitle;
@@ -330,92 +569,131 @@ jobs:
               private static final ExecutorService EXECUTOR = Executors.newCachedThreadPool();
               private static final Handler MAIN_HANDLER = new Handler(Looper.getMainLooper());
 
-              public static void fetchPinnedConfig(String botToken, String chatId, Callback<TgConfig> callback) {
-                  EXECUTOR.execute(() -> {
-                      try {
-                          String encodedChat = URLEncoder.encode(chatId, "UTF-8");
-                          String apiUrl = "https://api.telegram.org/bot" + botToken + "/getChat?chat_id=" + encodedChat;
-                          String response = httpGetString(apiUrl);
+              public static void fetchPinnedConfig(final String botToken, final String chatId, final Callback<TgConfig> callback) {
+                  EXECUTOR.execute(new Runnable() {
+                      @Override
+                      public void run() {
+                          try {
+                              String encodedChat = URLEncoder.encode(chatId, "UTF-8");
+                              String apiUrl = "https://api.telegram.org/bot" + botToken + "/getChat?chat_id=" + encodedChat;
+                              String response = httpGetString(apiUrl);
 
-                          JSONObject json = new JSONObject(response);
-                          if (!json.optBoolean("ok", false)) {
-                              throw new Exception("Telegram API error: " + json.optString("description", "Unknown"));
+                              JSONObject json = new JSONObject(response);
+                              if (!json.optBoolean("ok", false)) {
+                                  throw new Exception("Telegram API error: " + json.optString("description", "Unknown"));
+                              }
+
+                              JSONObject result = json.optJSONObject("result");
+                              if (result == null || !result.has("pinned_message")) {
+                                  throw new Exception("Channel/Group mein koi pinned JSON config nahi mila.");
+                              }
+
+                              JSONObject pinned = result.getJSONObject("pinned_message");
+                              String configText = pinned.optString("text", "");
+                              if (configText.isEmpty()) {
+                                  configText = pinned.optString("caption", "");
+                              }
+
+                              final TgConfig config = TgConfig.fromJson(configText.trim());
+                              MAIN_HANDLER.post(new Runnable() {
+                                  @Override
+                                  public void run() {
+                                      callback.onSuccess(config);
+                                  }
+                              });
+                          } catch (final Exception e) {
+                              MAIN_HANDLER.post(new Runnable() {
+                                  @Override
+                                  public void run() {
+                                      callback.onError(e);
+                                  }
+                              });
                           }
-
-                          JSONObject result = json.optJSONObject("result");
-                          if (result == null || !result.has("pinned_message")) {
-                              throw new Exception("Channel/Group mein koi pinned JSON config nahi mila.");
-                          }
-
-                          JSONObject pinned = result.getJSONObject("pinned_message");
-                          String configText = pinned.optString("text", "");
-                          if (configText.isEmpty()) {
-                              configText = pinned.optString("caption", "");
-                          }
-
-                          TgConfig config = TgConfig.fromJson(configText.trim());
-                          MAIN_HANDLER.post(() -> callback.onSuccess(config));
-                      } catch (Exception e) {
-                          MAIN_HANDLER.post(() -> callback.onError(e));
                       }
                   });
               }
 
-              public static void resolveTelegramFileUrl(String botToken, String fileId, Callback<String> callback) {
-                  EXECUTOR.execute(() -> {
-                      try {
-                          String encodedFileId = URLEncoder.encode(fileId, "UTF-8");
-                          String apiUrl = "https://api.telegram.org/bot" + botToken + "/getFile?file_id=" + encodedFileId;
-                          String response = httpGetString(apiUrl);
+              public static void resolveTelegramFileUrl(final String botToken, final String fileId, final Callback<String> callback) {
+                  EXECUTOR.execute(new Runnable() {
+                      @Override
+                      public void run() {
+                          try {
+                              String encodedFileId = URLEncoder.encode(fileId, "UTF-8");
+                              String apiUrl = "https://api.telegram.org/bot" + botToken + "/getFile?file_id=" + encodedFileId;
+                              String response = httpGetString(apiUrl);
 
-                          JSONObject json = new JSONObject(response);
-                          if (!json.optBoolean("ok", false)) {
-                              throw new Exception("getFile failed: " + json.optString("description", "Unknown"));
+                              JSONObject json = new JSONObject(response);
+                              if (!json.optBoolean("ok", false)) {
+                                  throw new Exception("getFile failed: " + json.optString("description", "Unknown"));
+                              }
+
+                              String filePath = json.getJSONObject("result").getString("file_path");
+                              final String directUrl = "https://api.telegram.org/file/bot" + botToken + "/" + filePath;
+                              MAIN_HANDLER.post(new Runnable() {
+                                  @Override
+                                  public void run() {
+                                      callback.onSuccess(directUrl);
+                                  }
+                              });
+                          } catch (final Exception e) {
+                              MAIN_HANDLER.post(new Runnable() {
+                                  @Override
+                                  public void run() {
+                                      callback.onError(e);
+                                  }
+                              });
                           }
-
-                          String filePath = json.getJSONObject("result").getString("file_path");
-                          String directUrl = "https://api.telegram.org/file/bot" + botToken + "/" + filePath;
-                          MAIN_HANDLER.post(() -> callback.onSuccess(directUrl));
-                      } catch (Exception e) {
-                          MAIN_HANDLER.post(() -> callback.onError(e));
                       }
                   });
               }
 
-              public static void downloadBitmap(String imageUrl, Callback<Bitmap> callback) {
-                  EXECUTOR.execute(() -> {
-                      HttpURLConnection conn = null;
-                      try {
-                          URL url = new URL(imageUrl);
-                          conn = (HttpURLConnection) url.openConnection();
-                          conn.setConnectTimeout(15000);
-                          conn.setReadTimeout(20000);
-                          conn.setInstanceFollowRedirects(true);
-                          conn.connect();
+              public static void downloadBitmap(final String imageUrl, final Callback<Bitmap> callback) {
+                  EXECUTOR.execute(new Runnable() {
+                      @Override
+                      public void run() {
+                          HttpURLConnection conn = null;
+                          try {
+                              URL url = new URL(imageUrl);
+                              conn = (HttpURLConnection) url.openConnection();
+                              conn.setConnectTimeout(15000);
+                              conn.setReadTimeout(20000);
+                              conn.setInstanceFollowRedirects(true);
+                              conn.connect();
 
-                          if (conn.getResponseCode() != HttpURLConnection.HTTP_OK) {
-                              throw new Exception("Image HTTP " + conn.getResponseCode());
-                          }
+                              if (conn.getResponseCode() != HttpURLConnection.HTTP_OK) {
+                                  throw new Exception("Image HTTP " + conn.getResponseCode());
+                              }
 
-                          InputStream is = conn.getInputStream();
-                          ByteArrayOutputStream buffer = new ByteArrayOutputStream();
-                          byte[] chunk = new byte[8192];
-                          int read;
-                          while ((read = is.read(chunk)) != -1) {
-                              buffer.write(chunk, 0, read);
-                          }
-                          is.close();
+                              InputStream is = conn.getInputStream();
+                              ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+                              byte[] chunk = new byte[8192];
+                              int read;
+                              while ((read = is.read(chunk)) != -1) {
+                                  buffer.write(chunk, 0, read);
+                              }
+                              is.close();
 
-                          byte[] bytes = buffer.toByteArray();
-                          Bitmap bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
-                          if (bitmap == null) {
-                              throw new Exception("Invalid image format");
+                              byte[] bytes = buffer.toByteArray();
+                              final Bitmap bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+                              if (bitmap == null) {
+                                  throw new Exception("Invalid image format");
+                              }
+                              MAIN_HANDLER.post(new Runnable() {
+                                  @Override
+                                  public void run() {
+                                      callback.onSuccess(bitmap);
+                                  }
+                              });
+                          } catch (final Exception e) {
+                              MAIN_HANDLER.post(new Runnable() {
+                                  @Override
+                                  public void run() {
+                                      callback.onError(e);
+                                  }
+                              });
+                          } finally {
+                              if (conn != null) conn.disconnect();
                           }
-                          MAIN_HANDLER.post(() -> callback.onSuccess(bitmap));
-                      } catch (Exception e) {
-                          MAIN_HANDLER.post(() -> callback.onError(e));
-                      } finally {
-                          if (conn != null) conn.disconnect();
                       }
                   });
               }
@@ -464,7 +742,6 @@ jobs:
           import android.view.ViewGroup;
           import android.view.Window;
           import android.widget.LinearLayout;
-          import android.widget.ProgressBar;
           import android.widget.TextView;
 
           public class TgLottieDialog {
@@ -474,15 +751,19 @@ jobs:
                   try {
                       return LottieViewFactory.create(ctx, preset, px);
                   } catch (Throwable ignored) {
-                      ProgressBar fallback = new ProgressBar(ctx);
-                      LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(dp(ctx, 48), dp(ctx, 48));
+                      SdkAnimView nativeAnim = new SdkAnimView(ctx, preset);
+                      LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(px, px);
                       params.gravity = Gravity.CENTER_HORIZONTAL;
-                      fallback.setLayoutParams(params);
-                      return fallback;
+                      nativeAnim.setLayoutParams(params);
+                      return nativeAnim;
                   }
               }
 
               public static void stopLottieView(View view) {
+                  if (view instanceof SdkAnimView) {
+                      ((SdkAnimView) view).stop();
+                      return;
+                  }
                   try {
                       LottieViewFactory.stop(view);
                   } catch (Throwable ignored) {
@@ -554,13 +835,13 @@ jobs:
                       LottiePreset preset,
                       String positiveText,
                       String negativeText,
-                      boolean cancelable,
-                      Runnable onPositive,
-                      Runnable onNegative
+                      final boolean cancelable,
+                      final Runnable onPositive,
+                      final Runnable onNegative
               ) {
                   if (activity == null || activity.isFinishing()) return null;
 
-                  Dialog dialog = new Dialog(activity);
+                  final Dialog dialog = new Dialog(activity);
                   dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
                   dialog.setCancelable(cancelable);
                   dialog.setCanceledOnTouchOutside(cancelable);
@@ -576,7 +857,7 @@ jobs:
                   cardBg.setStroke(dp(activity, 1), Color.parseColor("#2A3042"));
                   card.setBackground(cardBg);
 
-                  card.addView(createLottieView(activity, preset, 124));
+                  card.addView(createLottieView(activity, preset, 120));
 
                   TextView tvTitle = new TextView(activity);
                   tvTitle.setText(title);
@@ -611,9 +892,12 @@ jobs:
                       TextView btnNeg = buildButton(activity, negativeText, "#23283A", "#D0D6E2");
                       LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(activity, 46), 1f);
                       lp.rightMargin = dp(activity, 10);
-                      btnNeg.setOnClickListener(v -> {
-                          if (cancelable) dialog.dismiss();
-                          if (onNegative != null) onNegative.run();
+                      btnNeg.setOnClickListener(new View.OnClickListener() {
+                          @Override
+                          public void onClick(View v) {
+                              if (cancelable) dialog.dismiss();
+                              if (onNegative != null) onNegative.run();
+                          }
                       });
                       btnRow.addView(btnNeg, lp);
                   }
@@ -621,9 +905,12 @@ jobs:
                   if (positiveText != null && !positiveText.isEmpty()) {
                       TextView btnPos = buildButton(activity, positiveText, "#3B82F6", "#FFFFFF");
                       LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(activity, 46), 1f);
-                      btnPos.setOnClickListener(v -> {
-                          if (cancelable) dialog.dismiss();
-                          if (onPositive != null) onPositive.run();
+                      btnPos.setOnClickListener(new View.OnClickListener() {
+                          @Override
+                          public void onClick(View v) {
+                              if (cancelable) dialog.dismiss();
+                              if (onPositive != null) onPositive.run();
+                          }
                       });
                       btnRow.addView(btnPos, lp);
                   }
@@ -661,18 +948,21 @@ jobs:
           }
           EOF
 
-          # 13. MediaViewerDialog.java
+          # 13. MediaViewerDialog.java (API 19 Safe)
           cat << 'EOF' > sdk_build/tgsdk/src/main/java/com/tgsdk/core/MediaViewerDialog.java
           package com.tgsdk.core;
 
           import android.app.Activity;
           import android.app.Dialog;
+          import android.content.DialogInterface;
           import android.graphics.Bitmap;
           import android.graphics.Color;
           import android.graphics.Typeface;
           import android.graphics.drawable.ColorDrawable;
           import android.graphics.drawable.GradientDrawable;
+          import android.media.MediaPlayer;
           import android.net.Uri;
+          import android.os.Build;
           import android.util.TypedValue;
           import android.view.Gravity;
           import android.view.View;
@@ -696,26 +986,31 @@ jobs:
               ) {
                   if (activity == null || activity.isFinishing()) return;
 
-                  Dialog dialog = createBaseDialog(activity);
+                  final Dialog dialog = createBaseDialog(activity);
                   LinearLayout root = createRootContainer(activity);
-                  root.addView(createTopBar(activity, title, dialog::dismiss));
+                  root.addView(createTopBar(activity, title, new Runnable() {
+                      @Override
+                      public void run() {
+                          dialog.dismiss();
+                      }
+                  }));
 
                   FrameLayout stage = new FrameLayout(activity);
                   stage.setLayoutParams(new LinearLayout.LayoutParams(
                           ViewGroup.LayoutParams.MATCH_PARENT, TgLottieDialog.dp(activity, 340)));
                   stage.setBackgroundColor(Color.parseColor("#0B0D14"));
 
-                  ImageView imageView = new ImageView(activity);
+                  final ImageView imageView = new ImageView(activity);
                   imageView.setLayoutParams(new FrameLayout.LayoutParams(
                           ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
                   imageView.setScaleType(ImageView.ScaleType.FIT_CENTER);
                   imageView.setVisibility(View.INVISIBLE);
 
-                  View loader = TgLottieDialog.createLottieView(activity, loaderPreset, 90);
+                  final View loader = TgLottieDialog.createLottieView(activity, loaderPreset, 90);
                   loader.setLayoutParams(new FrameLayout.LayoutParams(
                           TgLottieDialog.dp(activity, 90), TgLottieDialog.dp(activity, 90), Gravity.CENTER));
 
-                  TextView errorTv = createErrorView(activity);
+                  final TextView errorTv = createErrorView(activity);
 
                   stage.addView(imageView);
                   stage.addView(loader);
@@ -760,13 +1055,16 @@ jobs:
               ) {
                   if (activity == null || activity.isFinishing()) return;
 
-                  Dialog dialog = createBaseDialog(activity);
+                  final Dialog dialog = createBaseDialog(activity);
                   LinearLayout root = createRootContainer(activity);
 
-                  VideoView videoView = new VideoView(activity);
-                  root.addView(createTopBar(activity, title, () -> {
-                      videoView.stopPlayback();
-                      dialog.dismiss();
+                  final VideoView videoView = new VideoView(activity);
+                  root.addView(createTopBar(activity, title, new Runnable() {
+                      @Override
+                      public void run() {
+                          videoView.stopPlayback();
+                          dialog.dismiss();
+                      }
                   }));
 
                   FrameLayout stage = new FrameLayout(activity);
@@ -777,11 +1075,11 @@ jobs:
                   videoView.setLayoutParams(new FrameLayout.LayoutParams(
                           ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.CENTER));
 
-                  View loader = TgLottieDialog.createLottieView(activity, loaderPreset, 90);
+                  final View loader = TgLottieDialog.createLottieView(activity, loaderPreset, 90);
                   loader.setLayoutParams(new FrameLayout.LayoutParams(
                           TgLottieDialog.dp(activity, 90), TgLottieDialog.dp(activity, 90), Gravity.CENTER));
 
-                  TextView errorTv = createErrorView(activity);
+                  final TextView errorTv = createErrorView(activity);
 
                   stage.addView(videoView);
                   stage.addView(loader);
@@ -794,7 +1092,12 @@ jobs:
 
                   dialog.setContentView(root);
                   applyDialogWindow(activity, dialog);
-                  dialog.setOnDismissListener(d -> videoView.stopPlayback());
+                  dialog.setOnDismissListener(new DialogInterface.OnDismissListener() {
+                      @Override
+                      public void onDismiss(DialogInterface d) {
+                          videoView.stopPlayback();
+                      }
+                  });
                   dialog.show();
 
                   MediaController controller = new MediaController(activity);
@@ -802,19 +1105,25 @@ jobs:
                   videoView.setMediaController(controller);
                   videoView.setVideoURI(Uri.parse(videoUrl));
 
-                  videoView.setOnPreparedListener(mp -> {
-                      TgLottieDialog.stopLottieView(loader);
-                      loader.setVisibility(View.GONE);
-                      mp.setLooping(true);
-                      videoView.start();
+                  videoView.setOnPreparedListener(new MediaPlayer.OnPreparedListener() {
+                      @Override
+                      public void onPrepared(MediaPlayer mp) {
+                          TgLottieDialog.stopLottieView(loader);
+                          loader.setVisibility(View.GONE);
+                          mp.setLooping(true);
+                          videoView.start();
+                      }
                   });
 
-                  videoView.setOnErrorListener((mp, what, extra) -> {
-                      TgLottieDialog.stopLottieView(loader);
-                      loader.setVisibility(View.GONE);
-                      errorTv.setText("Video play error (Direct MP4 ya Telegram video check karein).");
-                      errorTv.setVisibility(View.VISIBLE);
-                      return true;
+                  videoView.setOnErrorListener(new MediaPlayer.OnErrorListener() {
+                      @Override
+                      public boolean onError(MediaPlayer mp, int what, int extra) {
+                          TgLottieDialog.stopLottieView(loader);
+                          loader.setVisibility(View.GONE);
+                          errorTv.setText("Video play error (Direct MP4 ya Telegram video check karein).");
+                          errorTv.setVisibility(View.VISIBLE);
+                          return true;
+                      }
                   });
               }
 
@@ -833,11 +1142,13 @@ jobs:
                   bg.setCornerRadius(TgLottieDialog.dp(activity, 20));
                   bg.setStroke(TgLottieDialog.dp(activity, 1), Color.parseColor("#2A3042"));
                   root.setBackground(bg);
-                  root.setClipToOutline(true);
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                      root.setClipToOutline(true);
+                  }
                   return root;
               }
 
-              private static LinearLayout createTopBar(Activity activity, String title, Runnable onClose) {
+              private static LinearLayout createTopBar(Activity activity, String title, final Runnable onClose) {
                   LinearLayout bar = new LinearLayout(activity);
                   bar.setOrientation(LinearLayout.HORIZONTAL);
                   bar.setGravity(Gravity.CENTER_VERTICAL);
@@ -862,7 +1173,12 @@ jobs:
                   closeBg.setColor(Color.parseColor("#262B3D"));
                   closeBg.setCornerRadius(TgLottieDialog.dp(activity, 16));
                   btnClose.setBackground(closeBg);
-                  btnClose.setOnClickListener(v -> onClose.run());
+                  btnClose.setOnClickListener(new View.OnClickListener() {
+                      @Override
+                      public void onClick(View v) {
+                          onClose.run();
+                      }
+                  });
                   bar.addView(btnClose, new LinearLayout.LayoutParams(
                           TgLottieDialog.dp(activity, 32), TgLottieDialog.dp(activity, 32)));
                   return bar;
@@ -901,7 +1217,7 @@ jobs:
           }
           EOF
 
-          # 14. TgSdk.java (With Embedded Default Bot Token)
+          # 14. TgSdk.java (Embedded Bot Token)
           cat << 'EOF' > sdk_build/tgsdk/src/main/java/com/tgsdk/core/TgSdk.java
           package com.tgsdk.core;
 
@@ -926,16 +1242,12 @@ jobs:
               public static final String DEFAULT_BOT_TOKEN = "__TG_BOT_TOKEN__";
 
               private static String sBotToken = DEFAULT_BOT_TOKEN;
-              private static String sChatId = "";
               private static boolean sDebug = false;
 
               public static void setDebugMode(boolean enabled) {
                   sDebug = enabled;
               }
 
-              /**
-               * Shortest call: uses built-in Telegram Bot Token automatically.
-               */
               public static void init(Activity activity, String chatId) {
                   init(activity, DEFAULT_BOT_TOKEN, chatId, null);
               }
@@ -948,9 +1260,8 @@ jobs:
                   init(activity, botToken, chatId, null);
               }
 
-              public static void init(Activity activity, String botToken, String chatId, ConfigListener listener) {
+              public static void init(final Activity activity, String botToken, String chatId, final ConfigListener listener) {
                   sBotToken = (botToken == null || botToken.trim().isEmpty()) ? DEFAULT_BOT_TOKEN : botToken.trim();
-                  sChatId = chatId;
 
                   TelegramApiClient.fetchPinnedConfig(sBotToken, chatId, new TelegramApiClient.Callback<TgConfig>() {
                       @Override
@@ -968,13 +1279,12 @@ jobs:
                   });
               }
 
-              private static void handleConfig(Activity activity, TgConfig cfg) {
+              private static void handleConfig(final Activity activity, final TgConfig cfg) {
                   if (activity == null || activity.isFinishing()) return;
 
-                  // Priority 1: Maintenance Mode
                   if (cfg.maintenanceEnabled) {
                       LottiePreset preset = LottiePreset.fromName(cfg.maintenanceLottie, LottiePreset.MAINTENANCE);
-                      boolean hasUrl = cfg.maintenanceUrl != null && !cfg.maintenanceUrl.isEmpty();
+                      final boolean hasUrl = cfg.maintenanceUrl != null && !cfg.maintenanceUrl.isEmpty();
 
                       TgLottieDialog.show(
                               activity,
@@ -984,11 +1294,14 @@ jobs:
                               hasUrl ? "Support" : (cfg.maintenanceCancelable ? "OK" : "Exit"),
                               cfg.maintenanceCancelable ? "Close" : null,
                               cfg.maintenanceCancelable,
-                              () -> {
-                                  if (hasUrl) {
-                                      openUrl(activity, cfg.maintenanceUrl);
-                                  } else if (!cfg.maintenanceCancelable) {
-                                      activity.finishAffinity();
+                              new Runnable() {
+                                  @Override
+                                  public void run() {
+                                      if (hasUrl) {
+                                          openUrl(activity, cfg.maintenanceUrl);
+                                      } else if (!cfg.maintenanceCancelable) {
+                                          activity.finishAffinity();
+                                      }
                                   }
                               },
                               null
@@ -996,7 +1309,6 @@ jobs:
                       return;
                   }
 
-                  // Priority 2: In-App Update
                   long currentVersion = getAppVersionCode(activity);
                   if (cfg.updateEnabled && cfg.updateVersionCode > currentVersion) {
                       LottiePreset preset = LottiePreset.fromName(cfg.updateLottie, LottiePreset.UPDATE);
@@ -1009,16 +1321,20 @@ jobs:
                               "Update Now",
                               cfg.updateForce ? null : "Later",
                               !cfg.updateForce,
-                              () -> openUrl(activity, cfg.updateUrl),
+                              new Runnable() {
+                                  @Override
+                                  public void run() {
+                                      openUrl(activity, cfg.updateUrl);
+                                  }
+                              },
                               null
                       );
                       return;
                   }
 
-                  // Priority 3: Remote Image / Video Viewer
                   if (cfg.mediaEnabled) {
-                      LottiePreset preset = LottiePreset.fromName(cfg.mediaLottie, LottiePreset.MEDIA);
-                      boolean isVideo = "video".equalsIgnoreCase(cfg.mediaType);
+                      final LottiePreset preset = LottiePreset.fromName(cfg.mediaLottie, LottiePreset.MEDIA);
+                      final boolean isVideo = "video".equalsIgnoreCase(cfg.mediaType);
                       boolean isTelegram = "telegram".equalsIgnoreCase(cfg.mediaSource);
 
                       if (isTelegram && cfg.mediaFileId != null && !cfg.mediaFileId.isEmpty()) {
@@ -1039,10 +1355,9 @@ jobs:
                       return;
                   }
 
-                  // Priority 4: Optional Notice Dialog
                   if (cfg.noticeEnabled) {
                       LottiePreset preset = LottiePreset.fromName(cfg.noticeLottie, LottiePreset.SUCCESS);
-                      boolean hasUrl = cfg.noticeUrl != null && !cfg.noticeUrl.isEmpty();
+                      final boolean hasUrl = cfg.noticeUrl != null && !cfg.noticeUrl.isEmpty();
                       TgLottieDialog.show(
                               activity,
                               cfg.noticeTitle,
@@ -1051,8 +1366,11 @@ jobs:
                               cfg.noticeButtonText,
                               null,
                               cfg.noticeCancelable,
-                              () -> {
-                                  if (hasUrl) openUrl(activity, cfg.noticeUrl);
+                              new Runnable() {
+                                  @Override
+                                  public void run() {
+                                      if (hasUrl) openUrl(activity, cfg.noticeUrl);
+                                  }
                               },
                               null
                       );
@@ -1069,8 +1387,6 @@ jobs:
                   }
               }
 
-              // --- Host App Helper APIs ---
-
               public static void showImageUrl(Activity activity, String url, String title, String caption) {
                   MediaViewerDialog.showImage(activity, url, title, caption, LottiePreset.MEDIA);
               }
@@ -1080,7 +1396,7 @@ jobs:
               }
 
               public static void showTelegramMedia(
-                      Activity activity, String fileId, boolean isVideo, String title, String caption
+                      final Activity activity, String fileId, final boolean isVideo, final String title, final String caption
               ) {
                   TelegramApiClient.resolveTelegramFileUrl(sBotToken, fileId, new TelegramApiClient.Callback<String>() {
                       @Override
@@ -1144,19 +1460,20 @@ jobs:
           }
           EOF
 
-          # Inject Bot Token safely into TgSdk.java
           sed -i "s|__TG_BOT_TOKEN__|${BOT_TOKEN}|g" sdk_build/tgsdk/src/main/java/com/tgsdk/core/TgSdk.java
 
-      - name: Build Release AAR
+      - name: Build Release AAR and Extract Backup JAR
         working-directory: sdk_build
         run: |
           gradle :tgsdk:assembleRelease --no-daemon --stacktrace
-          echo "=== Verifying AAR Contents ==="
-          unzip -l tgsdk/build/outputs/aar/tgsdk-release.aar
+          mkdir -p dist
+          cp tgsdk/build/outputs/aar/tgsdk-release.aar dist/tgsdk-release.aar
+          unzip -p tgsdk/build/outputs/aar/tgsdk-release.aar classes.jar > dist/tgsdk.jar
+          ls -lh dist/
 
-      - name: Upload tgsdk-release.aar Artifact
+      - name: Upload AAR and JAR Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: tgsdk-release-aar
-          path: sdk_build/tgsdk/build/outputs/aar/tgsdk-release.aar
+          name: tgsdk-universal-build
+          path: sdk_build/dist/
           retention-days: 30
