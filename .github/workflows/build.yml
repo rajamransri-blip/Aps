@@ -1,39 +1,42 @@
-name: Build Raaz Toolkit (Embedded Terminal + No Termux Bridge)
+name: Build TgControlSDK AAR
 
 on:
   push:
-    branches: [ "main", "master" ]
+    branches: [ main, master ]
   workflow_dispatch:
+    inputs:
+      bot_token:
+        description: 'Telegram Bot Token (optional override)'
+        required: false
+        default: '7630015663:AAHw-nYvbDamHjdcqrsBk2dw1bifSDllTLE'
 
 jobs:
-  build-apk:
+  build-aar:
     runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+    env:
+      BOT_TOKEN: ${{ github.event.inputs.bot_token || '7630015663:AAHw-nYvbDamHjdcqrsBk2dw1bifSDllTLE' }}
 
-      - name: Set up JDK 17
+    steps:
+      - name: Setup JDK 17
         uses: actions/setup-java@v4
         with:
+          distribution: temurin
           java-version: '17'
-          distribution: 'temurin'
 
-      - name: Setup Android SDK & NDK
-        uses: android-actions/setup-android@v3
+      - name: Setup Gradle 8.5
+        uses: gradle/actions/setup-gradle@v4
         with:
-          ndk-version: '26.1.10909125'
-          # setup-android passes this input to sdkmanager as one argument;
-          # keep package names space-separated so each package is resolved.
-          packages: platform-tools platforms;android-34 build-tools;34.0.0
+          gradle-version: '8.5'
 
-      - name: Scaffold Complete Android + Native PTY Project
+      - name: Generate Complete SDK Source & Lottie Assets
+        shell: bash
         run: |
-          mkdir -p .github/workflows
-          mkdir -p app/src/main/cpp
-          mkdir -p app/src/main/java/com/raaz/toolkit
+          set -e
+          mkdir -p sdk_build/tgsdk/src/main/java/com/tgsdk/core
+          mkdir -p sdk_build/tgsdk/src/main/assets/tgsdk_lottie
 
-          # 1. settings.gradle.kts
-          cat << 'EOF' > settings.gradle.kts
+          # 1. settings.gradle
+          cat << 'EOF' > sdk_build/settings.gradle
           pluginManagement {
               repositories {
                   google()
@@ -48,917 +51,1112 @@ jobs:
                   mavenCentral()
               }
           }
-          rootProject.name = "RaazToolkit"
-          include(":app")
+          rootProject.name = "TgControlSDK"
+          include(":tgsdk")
           EOF
 
-          # Enable AndroidX for the AndroidX/Compose dependencies below.
-          cat << 'EOF' > gradle.properties
-          android.useAndroidX=true
-          android.enableJetifier=true
-          org.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8
-          kotlin.daemon.jvm.options=-Xmx2g
-          org.gradle.workers.max=2
-          EOF
-
-          # 2. Root build.gradle.kts
-          cat << 'EOF' > build.gradle.kts
+          # 2. Root build.gradle
+          cat << 'EOF' > sdk_build/build.gradle
           plugins {
-              id("com.android.application") version "8.3.2" apply false
-              id("org.jetbrains.kotlin.android") version "1.9.23" apply false
+              id 'com.android.library' version '8.2.2' apply false
           }
           EOF
 
-          # 3. app/build.gradle.kts
-          cat << 'EOF' > app/build.gradle.kts
+          # 3. gradle.properties
+          cat << 'EOF' > sdk_build/gradle.properties
+          org.gradle.jvmargs=-Xmx2048m
+          android.useAndroidX=true
+          EOF
+
+          # 4. tgsdk/build.gradle (Java 8 target for 100% host app compatibility)
+          cat << 'EOF' > sdk_build/tgsdk/build.gradle
           plugins {
-              id("com.android.application")
-              id("org.jetbrains.kotlin.android")
+              id 'com.android.library'
           }
 
           android {
-              namespace = "com.raaz.toolkit"
-              compileSdk = 34
+              namespace 'com.tgsdk.core'
+              compileSdk 34
 
               defaultConfig {
-                  applicationId = "com.raaz.toolkit"
-                  minSdk = 24
-                  targetSdk = 34
-                  versionCode = 1
-                  versionName = "2.0"
-
-                  externalNativeBuild {
-                      cmake {
-                          cppFlags += "-std=c++17"
-                      }
-                  }
+                  minSdk 21
+                  consumerProguardFiles "consumer-rules.pro"
               }
 
               buildTypes {
                   release {
-                      isMinifyEnabled = false
-                      proguardFiles(
-                          getDefaultProguardFile("proguard-android-optimize.txt"),
-                          "proguard-rules.pro"
-                      )
-                  }
-                  debug {
-                      isMinifyEnabled = false
+                      minifyEnabled false
+                      proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
                   }
               }
 
               compileOptions {
-                  sourceCompatibility = JavaVersion.VERSION_17
-                  targetCompatibility = JavaVersion.VERSION_17
-              }
-
-              kotlinOptions {
-                  jvmTarget = "17"
-              }
-
-              buildFeatures {
-                  compose = true
-              }
-
-              composeOptions {
-                  kotlinCompilerExtensionVersion = "1.5.11"
-              }
-
-              externalNativeBuild {
-                  cmake {
-                      path = file("src/main/cpp/CMakeLists.txt")
-                      version = "3.22.1"
-                  }
+                  sourceCompatibility JavaVersion.VERSION_1_8
+                  targetCompatibility JavaVersion.VERSION_1_8
               }
           }
 
           dependencies {
-              implementation("androidx.core:core-ktx:1.12.0")
-              implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.7.0")
-              implementation("androidx.activity:activity-compose:1.8.2")
-              implementation(platform("androidx.compose:compose-bom:2024.02.02"))
-              implementation("androidx.compose.ui:ui")
-              implementation("androidx.compose.ui:ui-graphics")
-              implementation("androidx.compose.ui:ui-tooling-preview")
-              implementation("androidx.compose.material3:material3")
-              implementation("androidx.compose.material:material-icons-extended")
+              compileOnly 'com.airbnb.android:lottie:6.4.0'
+              compileOnly 'androidx.appcompat:appcompat:1.6.1'
           }
           EOF
 
-          # 4. proguard-rules.pro
-          cat << 'EOF' > app/proguard-rules.pro
-          -keep class com.raaz.toolkit.** { *; }
+          # 5. Proguard files
+          cat << 'EOF' > sdk_build/tgsdk/consumer-rules.pro
+          -keep class com.tgsdk.core.** { *; }
+          -keep class com.airbnb.lottie.** { *; }
           EOF
+          touch sdk_build/tgsdk/proguard-rules.pro
 
-          # 5. AndroidManifest.xml
-          cat << 'EOF' > app/src/main/AndroidManifest.xml
-          <?xml version="1.0" encoding="utf-8"?>
+          # 6. AndroidManifest.xml
+          cat << 'EOF' > sdk_build/tgsdk/src/main/AndroidManifest.xml
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-
               <uses-permission android:name="android.permission.INTERNET" />
-              <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
-              <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
-              <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
-              <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
-              <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
-              <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
-
-              <application
-                  android:allowBackup="true"
-                  android:label="Raaz Toolkit"
-                  android:supportsRtl="true"
-                  android:usesCleartextTraffic="true"
-                  android:theme="@android:style/Theme.Material.NoActionBar">
-                  <activity
-                      android:name=".MainActivity"
-                      android:exported="true"
-                      android:windowSoftInputMode="adjustResize">
-                      <intent-filter>
-                          <action android:name="android.intent.action.MAIN" />
-                          <category android:name="android.intent.category.LAUNCHER" />
-                      </intent-filter>
-                  </activity>
-              </application>
           </manifest>
           EOF
 
-          # 6. Native C++ PTY / Shell Engine (CMakeLists.txt + pty_bridge.cpp)
-          cat << 'EOF' > app/src/main/cpp/CMakeLists.txt
-          cmake_minimum_required(VERSION 3.22.1)
-          project("raaz_pty")
-
-          add_library(
-              raaz_pty
-              SHARED
-              pty_bridge.cpp
-          )
-
-          find_library(log-lib log)
-
-          target_link_libraries(
-              raaz_pty
-              ${log-lib}
-          )
+          # 7. Bundled Lottie JSON Animations (5 Presets)
+          cat << 'EOF' > sdk_build/tgsdk/src/main/assets/tgsdk_lottie/anim_update.json
+          {"v":"5.7.4","fr":30,"ip":0,"op":60,"w":200,"h":200,"nm":"UpdateAnim","ddd":0,"assets":[],"layers":[{"ddd":0,"ind":1,"ty":4,"nm":"Arrow","sr":1,"ks":{"o":{"a":0,"k":100},"r":{"a":0,"k":0},"p":{"a":1,"k":[{"i":{"x":0.42,"y":1},"o":{"x":0.58,"y":0},"t":0,"s":[100,112,0]},{"i":{"x":0.42,"y":1},"o":{"x":0.58,"y":0},"t":30,"s":[100,88,0]},{"t":60,"s":[100,112,0]}]},"a":{"a":0,"k":[0,0,0]},"s":{"a":0,"k":[100,100,100]}},"ao":0,"shapes":[{"ty":"gr","it":[{"ty":"sh","ks":{"a":0,"k":{"c":false,"v":[[0,28],[0,-28]],"i":[[0,0],[0,0]],"o":[[0,0],[0,0]]}},"nm":"Shaft"},{"ty":"sh","ks":{"a":0,"k":{"c":false,"v":[[-24,-6],[0,-30],[24,-6]],"i":[[0,0],[0,0],[0,0]],"o":[[0,0],[0,0],[0,0]]}},"nm":"Head"},{"ty":"st","c":{"a":0,"k":[0.23,0.51,0.96,1]},"o":{"a":0,"k":100},"w":{"a":0,"k":12},"lc":2,"lj":2,"nm":"Stroke"},{"ty":"tr","p":{"a":0,"k":[0,0]},"a":{"a":0,"k":[0,0]},"s":{"a":0,"k":[100,100]},"r":{"a":0,"k":0},"o":{"a":0,"k":100}}],"nm":"ArrowGrp"}],"ip":0,"op":60,"st":0,"bm":0},{"ddd":0,"ind":2,"ty":4,"nm":"Ring","sr":1,"ks":{"o":{"a":1,"k":[{"i":{"x":[0.42],"y":[1]},"o":{"x":[0.58],"y":[0]},"t":0,"s":[90]},{"i":{"x":[0.42],"y":[1]},"o":{"x":[0.58],"y":[0]},"t":30,"s":[35]},{"t":60,"s":[90]}]},"r":{"a":0,"k":0},"p":{"a":0,"k":[100,100,0]},"a":{"a":0,"k":[0,0,0]},"s":{"a":1,"k":[{"i":{"x":[0.42,0.42,0.42],"y":[1,1,1]},"o":{"x":[0.58,0.58,0.58],"y":[0,0,0]},"t":0,"s":[92,92,100]},{"i":{"x":[0.42,0.42,0.42],"y":[1,1,1]},"o":{"x":[0.58,0.58,0.58],"y":[0,0,0]},"t":30,"s":[110,110,100]},{"t":60,"s":[92,92,100]}]}},"ao":0,"shapes":[{"ty":"gr","it":[{"ty":"el","p":{"a":0,"k":[0,0]},"s":{"a":0,"k":[130,130]},"nm":"Circle"},{"ty":"st","c":{"a":0,"k":[0.02,0.71,0.83,1]},"o":{"a":0,"k":100},"w":{"a":0,"k":8},"lc":2,"lj":2,"nm":"RingStroke"},{"ty":"tr","p":{"a":0,"k":[0,0]},"a":{"a":0,"k":[0,0]},"s":{"a":0,"k":[100,100]},"r":{"a":0,"k":0},"o":{"a":0,"k":100}}],"nm":"RingGrp"}],"ip":0,"op":60,"st":0,"bm":0}]}
           EOF
 
-          cat << 'EOF' > app/src/main/cpp/pty_bridge.cpp
-          #include <jni.h>
-          #include <string>
-          #include <unistd.h>
-          #include <fcntl.h>
-          #include <sys/wait.h>
-          #include <cstring>
-          #include <cstdlib>
+          cat << 'EOF' > sdk_build/tgsdk/src/main/assets/tgsdk_lottie/anim_maintenance.json
+          {"v":"5.7.4","fr":30,"ip":0,"op":90,"w":200,"h":200,"nm":"MaintenanceAnim","ddd":0,"assets":[],"layers":[{"ddd":0,"ind":1,"ty":4,"nm":"Gear","sr":1,"ks":{"o":{"a":0,"k":100},"r":{"a":1,"k":[{"i":{"x":[0.5],"y":[0.5]},"o":{"x":[0.5],"y":[0.5]},"t":0,"s":[0]},{"t":90,"s":[360]}]},"p":{"a":0,"k":[100,100,0]},"a":{"a":0,"k":[0,0,0]},"s":{"a":0,"k":[100,100,100]}},"ao":0,"shapes":[{"ty":"gr","it":[{"ty":"sr","sy":1,"pt":{"a":0,"k":8},"p":{"a":0,"k":[0,0]},"r":{"a":0,"k":0},"ir":{"a":0,"k":38},"is":{"a":0,"k":0},"or":{"a":0,"k":58},"os":{"a":0,"k":0},"nm":"GearShape"},{"ty":"st","c":{"a":0,"k":[0.96,0.62,0.04,1]},"o":{"a":0,"k":100},"w":{"a":0,"k":10},"lc":2,"lj":2,"nm":"GearStroke"},{"ty":"tr","p":{"a":0,"k":[0,0]},"a":{"a":0,"k":[0,0]},"s":{"a":0,"k":[100,100]},"r":{"a":0,"k":0},"o":{"a":0,"k":100}}],"nm":"GearGrp"}],"ip":0,"op":90,"st":0,"bm":0},{"ddd":0,"ind":2,"ty":4,"nm":"Core","sr":1,"ks":{"o":{"a":0,"k":100},"r":{"a":0,"k":0},"p":{"a":0,"k":[100,100,0]},"a":{"a":0,"k":[0,0,0]},"s":{"a":1,"k":[{"i":{"x":[0.42,0.42,0.42],"y":[1,1,1]},"o":{"x":[0.58,0.58,0.58],"y":[0,0,0]},"t":0,"s":[90,90,100]},{"i":{"x":[0.42,0.42,0.42],"y":[1,1,1]},"o":{"x":[0.58,0.58,0.58],"y":[0,0,0]},"t":45,"s":[115,115,100]},{"t":90,"s":[90,90,100]}]}},"ao":0,"shapes":[{"ty":"gr","it":[{"ty":"el","p":{"a":0,"k":[0,0]},"s":{"a":0,"k":[36,36]},"nm":"CoreDot"},{"ty":"fl","c":{"a":0,"k":[0.98,0.45,0.09,1]},"o":{"a":0,"k":100},"r":1,"nm":"CoreFill"},{"ty":"tr","p":{"a":0,"k":[0,0]},"a":{"a":0,"k":[0,0]},"s":{"a":0,"k":[100,100]},"r":{"a":0,"k":0},"o":{"a":0,"k":100}}],"nm":"CoreGrp"}],"ip":0,"op":90,"st":0,"bm":0}]}
+          EOF
 
-          extern "C" JNIEXPORT jstring JNICALL
-          Java_com_raaz_toolkit_NativeShell_execInWorkDir(
-                  JNIEnv* env,
-                  jobject /* this */,
-                  jstring jCmd,
-                  jstring jWorkDir,
-                  jstring jHomeDir) {
-              const char* cmd = env->GetStringUTFChars(jCmd, nullptr);
-              const char* workDir = env->GetStringUTFChars(jWorkDir, nullptr);
-              const char* homeDir = env->GetStringUTFChars(jHomeDir, nullptr);
+          cat << 'EOF' > sdk_build/tgsdk/src/main/assets/tgsdk_lottie/anim_media.json
+          {"v":"5.7.4","fr":30,"ip":0,"op":60,"w":200,"h":200,"nm":"MediaAnim","ddd":0,"assets":[],"layers":[{"ddd":0,"ind":1,"ty":4,"nm":"PlayTriangle","sr":1,"ks":{"o":{"a":0,"k":100},"r":{"a":0,"k":0},"p":{"a":0,"k":[104,100,0]},"a":{"a":0,"k":[0,0,0]},"s":{"a":1,"k":[{"i":{"x":[0.42,0.42,0.42],"y":[1,1,1]},"o":{"x":[0.58,0.58,0.58],"y":[0,0,0]},"t":0,"s":[95,95,100]},{"i":{"x":[0.42,0.42,0.42],"y":[1,1,1]},"o":{"x":[0.58,0.58,0.58],"y":[0,0,0]},"t":30,"s":[108,108,100]},{"t":60,"s":[95,95,100]}]}},"ao":0,"shapes":[{"ty":"gr","it":[{"ty":"sh","ks":{"a":0,"k":{"c":true,"v":[[-22,-28],[30,0],[-22,28]],"i":[[0,0],[0,0],[0,0]],"o":[[0,0],[0,0],[0,0]]}},"nm":"Tri"},{"ty":"fl","c":{"a":0,"k":[0.55,0.36,0.96,1]},"o":{"a":0,"k":100},"r":1,"nm":"TriFill"},{"ty":"tr","p":{"a":0,"k":[0,0]},"a":{"a":0,"k":[0,0]},"s":{"a":0,"k":[100,100]},"r":{"a":0,"k":0},"o":{"a":0,"k":100}}],"nm":"TriGrp"}],"ip":0,"op":60,"st":0,"bm":0},{"ddd":0,"ind":2,"ty":4,"nm":"Ripple","sr":1,"ks":{"o":{"a":1,"k":[{"i":{"x":[0.42],"y":[1]},"o":{"x":[0.58],"y":[0]},"t":0,"s":[100]},{"t":60,"s":[0]}]},"r":{"a":0,"k":0},"p":{"a":0,"k":[100,100,0]},"a":{"a":0,"k":[0,0,0]},"s":{"a":1,"k":[{"i":{"x":[0.42,0.42,0.42],"y":[1,1,1]},"o":{"x":[0.58,0.58,0.58],"y":[0,0,0]},"t":0,"s":[70,70,100]},{"t":60,"s":[135,135,100]}]}},"ao":0,"shapes":[{"ty":"gr","it":[{"ty":"el","p":{"a":0,"k":[0,0]},"s":{"a":0,"k":[120,120]},"nm":"RippleEl"},{"ty":"st","c":{"a":0,"k":[0.93,0.28,0.6,1]},"o":{"a":0,"k":100},"w":{"a":0,"k":8},"lc":2,"lj":2,"nm":"RippleSt"},{"ty":"tr","p":{"a":0,"k":[0,0]},"a":{"a":0,"k":[0,0]},"s":{"a":0,"k":[100,100]},"r":{"a":0,"k":0},"o":{"a":0,"k":100}}],"nm":"RippleGrp"}],"ip":0,"op":60,"st":0,"bm":0}]}
+          EOF
 
-              int pipefd[2];
-              if (pipe(pipefd) != 0) {
-                  env->ReleaseStringUTFChars(jCmd, cmd);
-                  env->ReleaseStringUTFChars(jWorkDir, workDir);
-                  env->ReleaseStringUTFChars(jHomeDir, homeDir);
-                  return env->NewStringUTF("Error: pipe() failed");
+          cat << 'EOF' > sdk_build/tgsdk/src/main/assets/tgsdk_lottie/anim_success.json
+          {"v":"5.7.4","fr":30,"ip":0,"op":60,"w":200,"h":200,"nm":"SuccessAnim","ddd":0,"assets":[],"layers":[{"ddd":0,"ind":1,"ty":4,"nm":"Check","sr":1,"ks":{"o":{"a":0,"k":100},"r":{"a":0,"k":0},"p":{"a":0,"k":[100,100,0]},"a":{"a":0,"k":[0,0,0]},"s":{"a":0,"k":[100,100,100]}},"ao":0,"shapes":[{"ty":"gr","it":[{"ty":"sh","ks":{"a":0,"k":{"c":false,"v":[[-28,2],[-8,22],[32,-20]],"i":[[0,0],[0,0],[0,0]],"o":[[0,0],[0,0],[0,0]]}},"nm":"CheckPath"},{"ty":"tm","s":{"a":0,"k":0},"e":{"a":1,"k":[{"i":{"x":[0.42],"y":[1]},"o":{"x":[0.58],"y":[0]},"t":5,"s":[0]},{"t":35,"s":[100]}]},"o":{"a":0,"k":0},"m":1,"nm":"CheckTrim"},{"ty":"st","c":{"a":0,"k":[0.06,0.73,0.51,1]},"o":{"a":0,"k":100},"w":{"a":0,"k":12},"lc":2,"lj":2,"nm":"CheckStroke"},{"ty":"tr","p":{"a":0,"k":[0,0]},"a":{"a":0,"k":[0,0]},"s":{"a":0,"k":[100,100]},"r":{"a":0,"k":0},"o":{"a":0,"k":100}}],"nm":"CheckGrp"}],"ip":0,"op":60,"st":0,"bm":0},{"ddd":0,"ind":2,"ty":4,"nm":"OuterRing","sr":1,"ks":{"o":{"a":0,"k":100},"r":{"a":0,"k":0},"p":{"a":0,"k":[100,100,0]},"a":{"a":0,"k":[0,0,0]},"s":{"a":0,"k":[100,100,100]}},"ao":0,"shapes":[{"ty":"gr","it":[{"ty":"el","p":{"a":0,"k":[0,0]},"s":{"a":0,"k":[130,130]},"nm":"RingEl"},{"ty":"tm","s":{"a":0,"k":0},"e":{"a":1,"k":[{"i":{"x":[0.42],"y":[1]},"o":{"x":[0.58],"y":[0]},"t":0,"s":[0]},{"t":30,"s":[100]}]},"o":{"a":0,"k":0},"m":1,"nm":"RingTrim"},{"ty":"st","c":{"a":0,"k":[0.06,0.73,0.51,1]},"o":{"a":0,"k":100},"w":{"a":0,"k":8},"lc":2,"lj":2,"nm":"RingStroke"},{"ty":"tr","p":{"a":0,"k":[0,0]},"a":{"a":0,"k":[0,0]},"s":{"a":0,"k":[100,100]},"r":{"a":0,"k":0},"o":{"a":0,"k":100}}],"nm":"RingGrp"}],"ip":0,"op":60,"st":0,"bm":0}]}
+          EOF
+
+          cat << 'EOF' > sdk_build/tgsdk/src/main/assets/tgsdk_lottie/anim_error.json
+          {"v":"5.7.4","fr":30,"ip":0,"op":60,"w":200,"h":200,"nm":"ErrorAnim","ddd":0,"assets":[],"layers":[{"ddd":0,"ind":1,"ty":4,"nm":"Cross","sr":1,"ks":{"o":{"a":0,"k":100},"r":{"a":0,"k":0},"p":{"a":0,"k":[100,100,0]},"a":{"a":0,"k":[0,0,0]},"s":{"a":1,"k":[{"i":{"x":[0.42,0.42,0.42],"y":[1,1,1]},"o":{"x":[0.58,0.58,0.58],"y":[0,0,0]},"t":0,"s":[90,90,100]},{"i":{"x":[0.42,0.42,0.42],"y":[1,1,1]},"o":{"x":[0.58,0.58,0.58],"y":[0,0,0]},"t":30,"s":[110,110,100]},{"t":60,"s":[90,90,100]}]}},"ao":0,"shapes":[{"ty":"gr","it":[{"ty":"sh","ks":{"a":0,"k":{"c":false,"v":[[-24,-24],[24,24]],"i":[[0,0],[0,0]],"o":[[0,0],[0,0]]}},"nm":"Line1"},{"ty":"sh","ks":{"a":0,"k":{"c":false,"v":[[24,-24],[-24,24]],"i":[[0,0],[0,0]],"o":[[0,0],[0,0]]}},"nm":"Line2"},{"ty":"st","c":{"a":0,"k":[0.94,0.27,0.27,1]},"o":{"a":0,"k":100},"w":{"a":0,"k":12},"lc":2,"lj":2,"nm":"CrossStroke"},{"ty":"tr","p":{"a":0,"k":[0,0]},"a":{"a":0,"k":[0,0]},"s":{"a":0,"k":[100,100]},"r":{"a":0,"k":0},"o":{"a":0,"k":100}}],"nm":"CrossGrp"}],"ip":0,"op":60,"st":0,"bm":0},{"ddd":0,"ind":2,"ty":4,"nm":"Ring","sr":1,"ks":{"o":{"a":0,"k":100},"r":{"a":0,"k":0},"p":{"a":0,"k":[100,100,0]},"a":{"a":0,"k":[0,0,0]},"s":{"a":0,"k":[100,100,100]}},"ao":0,"shapes":[{"ty":"gr","it":[{"ty":"el","p":{"a":0,"k":[0,0]},"s":{"a":0,"k":[130,130]},"nm":"ErrRing"},{"ty":"st","c":{"a":0,"k":[0.94,0.27,0.27,1]},"o":{"a":0,"k":100},"w":{"a":0,"k":8},"lc":2,"lj":2,"nm":"ErrStroke"},{"ty":"tr","p":{"a":0,"k":[0,0]},"a":{"a":0,"k":[0,0]},"s":{"a":0,"k":[100,100]},"r":{"a":0,"k":0},"o":{"a":0,"k":100}}],"nm":"ErrGrp"}],"ip":0,"op":60,"st":0,"bm":0}]}
+          EOF
+
+          # 8. LottiePreset.java
+          cat << 'EOF' > sdk_build/tgsdk/src/main/java/com/tgsdk/core/LottiePreset.java
+          package com.tgsdk.core;
+
+          public enum LottiePreset {
+              UPDATE("tgsdk_lottie/anim_update.json"),
+              MAINTENANCE("tgsdk_lottie/anim_maintenance.json"),
+              MEDIA("tgsdk_lottie/anim_media.json"),
+              SUCCESS("tgsdk_lottie/anim_success.json"),
+              ERROR("tgsdk_lottie/anim_error.json");
+
+              private final String assetPath;
+
+              LottiePreset(String assetPath) {
+                  this.assetPath = assetPath;
               }
 
-              pid_t pid = fork();
-              if (pid < 0) {
-                  close(pipefd[0]);
-                  close(pipefd[1]);
-                  env->ReleaseStringUTFChars(jCmd, cmd);
-                  env->ReleaseStringUTFChars(jWorkDir, workDir);
-                  env->ReleaseStringUTFChars(jHomeDir, homeDir);
-                  return env->NewStringUTF("Error: fork() failed");
+              public String getAssetPath() {
+                  return assetPath;
               }
 
-              if (pid == 0) {
-                  // Child process
-                  close(pipefd[0]);
-                  dup2(pipefd[1], STDOUT_FILENO);
-                  dup2(pipefd[1], STDERR_FILENO);
-                  close(pipefd[1]);
-
-                  if (homeDir && strlen(homeDir) > 0) {
-                      setenv("HOME", homeDir, 1);
-                      setenv("TMPDIR", homeDir, 1);
+              public static LottiePreset fromName(String name, LottiePreset fallback) {
+                  if (name == null || name.trim().isEmpty()) return fallback;
+                  switch (name.trim().toLowerCase()) {
+                      case "update": return UPDATE;
+                      case "maintenance": return MAINTENANCE;
+                      case "media": return MEDIA;
+                      case "success": return SUCCESS;
+                      case "error": return ERROR;
+                      default: return fallback;
                   }
-                  setenv("TERM", "xterm-256color", 1);
-                  setenv("PATH", "/system/bin:/system/xbin:/sbin:/vendor/bin", 1);
-
-                  if (workDir && strlen(workDir) > 0) {
-                      chdir(workDir);
-                  }
-
-                  execl("/system/bin/sh", "sh", "-c", cmd, (char*)nullptr);
-                  _exit(127);
               }
-
-              // Parent process
-              close(pipefd[1]);
-              std::string output;
-              char buf[1024];
-              ssize_t count;
-              while ((count = read(pipefd[0], buf, sizeof(buf) - 1)) > 0) {
-                  buf[count] = '\0';
-                  output += buf;
-              }
-              close(pipefd[0]);
-
-              int status = 0;
-              waitpid(pid, &status, 0);
-
-              env->ReleaseStringUTFChars(jCmd, cmd);
-              env->ReleaseStringUTFChars(jWorkDir, workDir);
-              env->ReleaseStringUTFChars(jHomeDir, homeDir);
-
-              if (output.empty()) {
-                  output = "[Process exited with code " + std::to_string(WEXITSTATUS(status)) + "]\n";
-              }
-              return env->NewStringUTF(output.c_str());
           }
           EOF
 
-          # 7. MainActivity.kt (Embedded Terminal, Package/Dependency Downloader, Live Network Scanner)
-          cat << 'EOF' > app/src/main/java/com/raaz/toolkit/MainActivity.kt
-          package com.raaz.toolkit
+          # 9. LottieViewFactory.java (Isolated so host app won't crash even if Lottie isn't added)
+          cat << 'EOF' > sdk_build/tgsdk/src/main/java/com/tgsdk/core/LottieViewFactory.java
+          package com.tgsdk.core;
 
-          import android.content.Context
-          import android.net.wifi.WifiManager
-          import android.os.Bundle
-          import android.text.format.Formatter
-          import androidx.activity.ComponentActivity
-          import androidx.activity.compose.setContent
-          import androidx.compose.animation.core.*
-          import androidx.compose.foundation.*
-          import androidx.compose.foundation.layout.*
-          import androidx.compose.foundation.lazy.LazyColumn
-          import androidx.compose.foundation.lazy.items
-          import androidx.compose.foundation.shape.CircleShape
-          import androidx.compose.foundation.shape.RoundedCornerShape
-          import androidx.compose.material.icons.Icons
-          import androidx.compose.material.icons.filled.*
-          import androidx.compose.material3.*
-          import androidx.compose.runtime.*
-          import androidx.compose.ui.Alignment
-          import androidx.compose.ui.Modifier
-          import androidx.compose.ui.draw.clip
-          import androidx.compose.ui.draw.rotate
-          import androidx.compose.ui.geometry.Offset
-          import androidx.compose.ui.graphics.Brush
-          import androidx.compose.ui.graphics.Color
-          import androidx.compose.ui.graphics.drawscope.Stroke
-          import androidx.compose.ui.graphics.vector.ImageVector
-          import androidx.compose.ui.platform.LocalContext
-          import androidx.compose.ui.text.font.FontFamily
-          import androidx.compose.ui.text.font.FontWeight
-          import androidx.compose.ui.unit.dp
-          import androidx.compose.ui.unit.sp
-          import kotlinx.coroutines.Dispatchers
-          import kotlinx.coroutines.launch
-          import kotlinx.coroutines.withContext
-          import java.io.File
-          import java.io.FileOutputStream
-          import java.net.HttpURLConnection
-          import java.net.InetAddress
-          import java.net.InetSocketAddress
-          import java.net.Socket
-          import java.net.URL
+          import android.content.Context;
+          import android.view.Gravity;
+          import android.view.View;
+          import android.widget.LinearLayout;
 
-          object NativeShell {
-              init {
-                  System.loadLibrary("raaz_pty")
+          import com.airbnb.lottie.LottieAnimationView;
+          import com.airbnb.lottie.LottieDrawable;
+
+          class LottieViewFactory {
+              static View create(Context ctx, LottiePreset preset, int sizePx) {
+                  LottieAnimationView lottie = new LottieAnimationView(ctx);
+                  LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(sizePx, sizePx);
+                  params.gravity = Gravity.CENTER_HORIZONTAL;
+                  lottie.setLayoutParams(params);
+                  lottie.setAnimation(preset.getAssetPath());
+                  lottie.setRepeatCount(LottieDrawable.INFINITE);
+                  lottie.playAnimation();
+                  return lottie;
               }
-              external fun execInWorkDir(cmd: String, workDir: String, homeDir: String): String
-          }
 
-          val BgDark = Color(0xFF090514)
-          val CardDark = Color(0xFF140D2B)
-          val NeonPurple = Color(0xFF9D4EDD)
-          val NeonPink = Color(0xFFFF0055)
-          val NeonGreen = Color(0xFF00FF88)
-          val NeonCyan = Color(0xFF00E5FF)
-
-          class MainActivity : ComponentActivity() {
-              override fun onCreate(savedInstanceState: Bundle?) {
-                  super.onCreate(savedInstanceState)
-                  setContent {
-                      MaterialTheme(
-                          colorScheme = darkColorScheme(
-                              background = BgDark,
-                              surface = CardDark,
-                              primary = NeonPurple,
-                              secondary = NeonGreen
-                          )
-                      ) {
-                          RaazToolkitApp()
-                      }
+              static void stop(View view) {
+                  if (view instanceof LottieAnimationView) {
+                      ((LottieAnimationView) view).cancelAnimation();
                   }
               }
           }
+          EOF
 
-          @Composable
-          fun RaazToolkitApp() {
-              var currentTab by remember { mutableStateOf("Home") }
-              val terminalLogs = remember {
-                  mutableStateListOf(
-                      "raaz@embedded-shell:~$ Native C++ PTY Shell initialized (No external bridge).",
-                      "raaz@embedded-shell:~$ Type 'help', 'id', 'uname -a', 'ip addr', or download packages."
-                  )
+          # 10. TgConfig.java
+          cat << 'EOF' > sdk_build/tgsdk/src/main/java/com/tgsdk/core/TgConfig.java
+          package com.tgsdk.core;
+
+          import org.json.JSONObject;
+
+          public class TgConfig {
+              // In-App Update
+              public boolean updateEnabled;
+              public boolean updateForce;
+              public long updateVersionCode;
+              public String updateTitle;
+              public String updateMessage;
+              public String updateUrl;
+              public String updateLottie;
+
+              // Maintenance Mode
+              public boolean maintenanceEnabled;
+              public boolean maintenanceCancelable;
+              public String maintenanceTitle;
+              public String maintenanceMessage;
+              public String maintenanceUrl;
+              public String maintenanceLottie;
+
+              // Media Viewer (Image / Video via Telegram file_id or Direct URL)
+              public boolean mediaEnabled;
+              public String mediaType;
+              public String mediaSource;
+              public String mediaFileId;
+              public String mediaUrl;
+              public String mediaTitle;
+              public String mediaCaption;
+              public String mediaLottie;
+
+              // Optional Notice Dialog
+              public boolean noticeEnabled;
+              public boolean noticeCancelable;
+              public String noticeTitle;
+              public String noticeMessage;
+              public String noticeButtonText;
+              public String noticeUrl;
+              public String noticeLottie;
+
+              public static TgConfig fromJson(String rawJson) throws Exception {
+                  JSONObject root = new JSONObject(rawJson);
+                  TgConfig cfg = new TgConfig();
+
+                  JSONObject upd = root.optJSONObject("update");
+                  if (upd != null) {
+                      cfg.updateEnabled = upd.optBoolean("enabled", false);
+                      cfg.updateForce = upd.optBoolean("force", false);
+                      cfg.updateVersionCode = upd.optLong("versionCode", 1);
+                      cfg.updateTitle = upd.optString("title", "New Update Available");
+                      cfg.updateMessage = upd.optString("message", "Naya version available hai, please update karein.");
+                      cfg.updateUrl = upd.optString("url", "");
+                      cfg.updateLottie = upd.optString("lottie", "update");
+                  }
+
+                  JSONObject maint = root.optJSONObject("maintenance");
+                  if (maint != null) {
+                      cfg.maintenanceEnabled = maint.optBoolean("enabled", false);
+                      cfg.maintenanceCancelable = maint.optBoolean("cancelable", false);
+                      cfg.maintenanceTitle = maint.optString("title", "Under Maintenance");
+                      cfg.maintenanceMessage = maint.optString("message", "App abhi maintenance mein hai, kuch der baad try karein.");
+                      cfg.maintenanceUrl = maint.optString("url", "");
+                      cfg.maintenanceLottie = maint.optString("lottie", "maintenance");
+                  }
+
+                  JSONObject media = root.optJSONObject("media");
+                  if (media != null) {
+                      cfg.mediaEnabled = media.optBoolean("enabled", false);
+                      cfg.mediaType = media.optString("type", "image");
+                      cfg.mediaSource = media.optString("source", "url");
+                      cfg.mediaFileId = media.optString("fileId", "");
+                      cfg.mediaUrl = media.optString("url", "");
+                      cfg.mediaTitle = media.optString("title", "Featured Media");
+                      cfg.mediaCaption = media.optString("caption", "");
+                      cfg.mediaLottie = media.optString("lottie", "media");
+                  }
+
+                  JSONObject notice = root.optJSONObject("notice");
+                  if (notice != null) {
+                      cfg.noticeEnabled = notice.optBoolean("enabled", false);
+                      cfg.noticeCancelable = notice.optBoolean("cancelable", true);
+                      cfg.noticeTitle = notice.optString("title", "Announcement");
+                      cfg.noticeMessage = notice.optString("message", "");
+                      cfg.noticeButtonText = notice.optString("buttonText", "OK");
+                      cfg.noticeUrl = notice.optString("url", "");
+                      cfg.noticeLottie = notice.optString("lottie", "success");
+                  }
+                  return cfg;
               }
-              var currentWorkDir by remember { mutableStateOf("") }
+          }
+          EOF
 
-              val context = LocalContext.current
-              LaunchedEffect(Unit) {
-                  val rootDir = File(context.filesDir, "workspace").apply { mkdirs() }
-                  currentWorkDir = rootDir.absolutePath
+          # 11. TelegramApiClient.java
+          cat << 'EOF' > sdk_build/tgsdk/src/main/java/com/tgsdk/core/TelegramApiClient.java
+          package com.tgsdk.core;
+
+          import android.graphics.Bitmap;
+          import android.graphics.BitmapFactory;
+          import android.os.Handler;
+          import android.os.Looper;
+
+          import org.json.JSONObject;
+
+          import java.io.BufferedReader;
+          import java.io.ByteArrayOutputStream;
+          import java.io.InputStream;
+          import java.io.InputStreamReader;
+          import java.net.HttpURLConnection;
+          import java.net.URL;
+          import java.net.URLEncoder;
+          import java.util.concurrent.ExecutorService;
+          import java.util.concurrent.Executors;
+
+          public class TelegramApiClient {
+
+              public interface Callback<T> {
+                  void onSuccess(T result);
+                  void onError(Exception e);
               }
 
-              Scaffold(
-                  containerColor = BgDark,
-                  bottomBar = {
-                      NavigationBar(containerColor = Color(0xFF110A24), contentColor = Color.White) {
-                          val items = listOf(
-                              Triple("Home", Icons.Default.Home, NeonPurple),
-                              Triple("Scanner", Icons.Default.Radar, NeonGreen),
-                              Triple("Terminal", Icons.Default.Terminal, NeonCyan),
-                              Triple("Packages", Icons.Default.Download, NeonPink)
-                          )
-                          items.forEach { (label, icon, color) ->
-                              NavigationBarItem(
-                                  selected = currentTab == label,
-                                  onClick = { currentTab = label },
-                                  icon = {
-                                      Icon(
-                                          icon,
-                                          contentDescription = label,
-                                          tint = if (currentTab == label) color else Color.Gray
-                                      )
-                                  },
-                                  label = {
-                                      Text(
-                                          label,
-                                          color = if (currentTab == label) color else Color.Gray,
-                                          fontSize = 11.sp
-                                      )
-                                  }
-                              )
+              private static final ExecutorService EXECUTOR = Executors.newCachedThreadPool();
+              private static final Handler MAIN_HANDLER = new Handler(Looper.getMainLooper());
+
+              public static void fetchPinnedConfig(String botToken, String chatId, Callback<TgConfig> callback) {
+                  EXECUTOR.execute(() -> {
+                      try {
+                          String encodedChat = URLEncoder.encode(chatId, "UTF-8");
+                          String apiUrl = "https://api.telegram.org/bot" + botToken + "/getChat?chat_id=" + encodedChat;
+                          String response = httpGetString(apiUrl);
+
+                          JSONObject json = new JSONObject(response);
+                          if (!json.optBoolean("ok", false)) {
+                              throw new Exception("Telegram API error: " + json.optString("description", "Unknown"));
                           }
+
+                          JSONObject result = json.optJSONObject("result");
+                          if (result == null || !result.has("pinned_message")) {
+                              throw new Exception("Channel/Group mein koi pinned JSON config nahi mila.");
+                          }
+
+                          JSONObject pinned = result.getJSONObject("pinned_message");
+                          String configText = pinned.optString("text", "");
+                          if (configText.isEmpty()) {
+                              configText = pinned.optString("caption", "");
+                          }
+
+                          TgConfig config = TgConfig.fromJson(configText.trim());
+                          MAIN_HANDLER.post(() -> callback.onSuccess(config));
+                      } catch (Exception e) {
+                          MAIN_HANDLER.post(() -> callback.onError(e));
                       }
-                  }
-              ) { padding ->
-                  Box(modifier = Modifier.padding(padding).fillMaxSize()) {
-                      when (currentTab) {
-                          "Home" -> HomeDashboard(onNavigate = { currentTab = it })
-                          "Scanner" -> NetworkScannerScreen()
-                          "Terminal" -> EmbeddedTerminalScreen(
-                              logs = terminalLogs,
-                              workDir = currentWorkDir,
-                              homeDir = context.filesDir.absolutePath
-                          )
-                          "Packages" -> PackageManagerScreen(
-                              logs = terminalLogs,
-                              workDir = currentWorkDir,
-                              homeDir = context.filesDir.absolutePath,
-                              onOpenTerminal = { currentTab = "Terminal" }
-                          )
+                  });
+              }
+
+              public static void resolveTelegramFileUrl(String botToken, String fileId, Callback<String> callback) {
+                  EXECUTOR.execute(() -> {
+                      try {
+                          String encodedFileId = URLEncoder.encode(fileId, "UTF-8");
+                          String apiUrl = "https://api.telegram.org/bot" + botToken + "/getFile?file_id=" + encodedFileId;
+                          String response = httpGetString(apiUrl);
+
+                          JSONObject json = new JSONObject(response);
+                          if (!json.optBoolean("ok", false)) {
+                              throw new Exception("getFile failed: " + json.optString("description", "Unknown"));
+                          }
+
+                          String filePath = json.getJSONObject("result").getString("file_path");
+                          String directUrl = "https://api.telegram.org/file/bot" + botToken + "/" + filePath;
+                          MAIN_HANDLER.post(() -> callback.onSuccess(directUrl));
+                      } catch (Exception e) {
+                          MAIN_HANDLER.post(() -> callback.onError(e));
                       }
+                  });
+              }
+
+              public static void downloadBitmap(String imageUrl, Callback<Bitmap> callback) {
+                  EXECUTOR.execute(() -> {
+                      HttpURLConnection conn = null;
+                      try {
+                          URL url = new URL(imageUrl);
+                          conn = (HttpURLConnection) url.openConnection();
+                          conn.setConnectTimeout(15000);
+                          conn.setReadTimeout(20000);
+                          conn.setInstanceFollowRedirects(true);
+                          conn.connect();
+
+                          if (conn.getResponseCode() != HttpURLConnection.HTTP_OK) {
+                              throw new Exception("Image HTTP " + conn.getResponseCode());
+                          }
+
+                          InputStream is = conn.getInputStream();
+                          ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+                          byte[] chunk = new byte[8192];
+                          int read;
+                          while ((read = is.read(chunk)) != -1) {
+                              buffer.write(chunk, 0, read);
+                          }
+                          is.close();
+
+                          byte[] bytes = buffer.toByteArray();
+                          Bitmap bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+                          if (bitmap == null) {
+                              throw new Exception("Invalid image format");
+                          }
+                          MAIN_HANDLER.post(() -> callback.onSuccess(bitmap));
+                      } catch (Exception e) {
+                          MAIN_HANDLER.post(() -> callback.onError(e));
+                      } finally {
+                          if (conn != null) conn.disconnect();
+                      }
+                  });
+              }
+
+              private static String httpGetString(String urlStr) throws Exception {
+                  HttpURLConnection conn = null;
+                  try {
+                      URL url = new URL(urlStr);
+                      conn = (HttpURLConnection) url.openConnection();
+                      conn.setRequestMethod("GET");
+                      conn.setConnectTimeout(15000);
+                      conn.setReadTimeout(15000);
+
+                      int code = conn.getResponseCode();
+                      InputStream stream = (code >= 200 && code < 300) ? conn.getInputStream() : conn.getErrorStream();
+                      BufferedReader reader = new BufferedReader(new InputStreamReader(stream));
+                      StringBuilder sb = new StringBuilder();
+                      String line;
+                      while ((line = reader.readLine()) != null) {
+                          sb.append(line);
+                      }
+                      reader.close();
+                      return sb.toString();
+                  } finally {
+                      if (conn != null) conn.disconnect();
                   }
               }
           }
+          EOF
 
-          @Composable
-          fun HomeDashboard(onNavigate: (String) -> Unit) {
-              Column(
-                  modifier = Modifier
-                      .fillMaxSize()
-                      .verticalScroll(rememberScrollState())
-                      .padding(16.dp)
+          # 12. TgLottieDialog.java
+          cat << 'EOF' > sdk_build/tgsdk/src/main/java/com/tgsdk/core/TgLottieDialog.java
+          package com.tgsdk.core;
+
+          import android.app.Activity;
+          import android.app.AlertDialog;
+          import android.app.Dialog;
+          import android.content.Context;
+          import android.graphics.Color;
+          import android.graphics.Typeface;
+          import android.graphics.drawable.ColorDrawable;
+          import android.graphics.drawable.GradientDrawable;
+          import android.util.TypedValue;
+          import android.view.Gravity;
+          import android.view.View;
+          import android.view.ViewGroup;
+          import android.view.Window;
+          import android.widget.LinearLayout;
+          import android.widget.ProgressBar;
+          import android.widget.TextView;
+
+          public class TgLottieDialog {
+
+              public static View createLottieView(Context ctx, LottiePreset preset, int sizeDp) {
+                  int px = dp(ctx, sizeDp);
+                  try {
+                      return LottieViewFactory.create(ctx, preset, px);
+                  } catch (Throwable ignored) {
+                      ProgressBar fallback = new ProgressBar(ctx);
+                      LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(dp(ctx, 48), dp(ctx, 48));
+                      params.gravity = Gravity.CENTER_HORIZONTAL;
+                      fallback.setLayoutParams(params);
+                      return fallback;
+                  }
+              }
+
+              public static void stopLottieView(View view) {
+                  try {
+                      LottieViewFactory.stop(view);
+                  } catch (Throwable ignored) {
+                  }
+              }
+
+              public static AlertDialog.Builder enhanceBuilder(
+                      Context ctx,
+                      AlertDialog.Builder builder,
+                      String title,
+                      LottiePreset preset
               ) {
-                  Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                      Icon(
-                          Icons.Default.Security,
-                          contentDescription = null,
-                          tint = NeonPink,
-                          modifier = Modifier.size(32.dp)
-                      )
-                      Spacer(Modifier.width(10.dp))
-                      Column {
-                          Text(
-                              "Raaz Hacking Toolkit",
-                              color = Color.White,
-                              fontWeight = FontWeight.Bold,
-                              fontSize = 20.sp
-                          )
-                          Text(
-                              "Native Embedded Terminal • Direct Package Engine",
-                              color = Color.Gray,
-                              fontSize = 12.sp
-                          )
-                      }
+                  LinearLayout header = new LinearLayout(ctx);
+                  header.setOrientation(LinearLayout.VERTICAL);
+                  header.setGravity(Gravity.CENTER_HORIZONTAL);
+                  header.setPadding(dp(ctx, 20), dp(ctx, 20), dp(ctx, 20), dp(ctx, 10));
+                  header.setBackgroundColor(Color.parseColor("#14161F"));
+
+                  header.addView(createLottieView(ctx, preset, 96));
+
+                  if (title != null && !title.isEmpty()) {
+                      TextView tvTitle = new TextView(ctx);
+                      tvTitle.setText(title);
+                      tvTitle.setTextColor(Color.WHITE);
+                      tvTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 19);
+                      tvTitle.setTypeface(null, Typeface.BOLD);
+                      tvTitle.setGravity(Gravity.CENTER);
+                      LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                              ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                      lp.topMargin = dp(ctx, 8);
+                      tvTitle.setLayoutParams(lp);
+                      header.addView(tvTitle);
                   }
 
-                  Spacer(Modifier.height(16.dp))
+                  builder.setCustomTitle(header);
+                  return builder;
+              }
 
-                  Card(
-                      colors = CardDefaults.cardColors(containerColor = Color(0xFF0E2922)),
-                      border = BorderStroke(1.dp, NeonGreen),
-                      shape = RoundedCornerShape(14.dp),
-                      modifier = Modifier.fillMaxWidth()
-                  ) {
-                      Row(modifier = Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                          Icon(
-                              Icons.Default.VerifiedUser,
-                              contentDescription = null,
-                              tint = NeonGreen,
-                              modifier = Modifier.size(36.dp)
-                          )
-                          Spacer(Modifier.width(12.dp))
-                          Column {
-                              Text(
-                                  "Standalone Shell & Downloader Active",
-                                  color = NeonGreen,
-                                  fontWeight = FontWeight.Bold,
-                                  fontSize = 15.sp
-                              )
-                              Text(
-                                  "Runs directly inside app sandbox without Termux",
-                                  color = Color.LightGray,
-                                  fontSize = 12.sp
-                              )
-                          }
-                      }
-                  }
+              public static void applyLottieToDialog(Dialog dialog, LottiePreset preset) {
+                  if (dialog == null || dialog.getWindow() == null) return;
+                  View root = dialog.getWindow().findViewById(android.R.id.content);
+                  if (!(root instanceof ViewGroup)) return;
 
-                  Spacer(Modifier.height(20.dp))
-                  Text("Toolkit Modules", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                  Spacer(Modifier.height(12.dp))
+                  ViewGroup content = (ViewGroup) root;
+                  Context ctx = dialog.getContext();
+                  View lottie = createLottieView(ctx, preset, 96);
 
-                  Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                      ToolGridCard(
-                          "Network Scanner",
-                          "Scan LAN & Open Ports",
-                          Icons.Default.WifiTethering,
-                          NeonCyan,
-                          Modifier.weight(1f)
-                      ) { onNavigate("Scanner") }
-                      ToolGridCard(
-                          "Built-in Terminal",
-                          "Native C++ Shell & Scripts",
-                          Icons.Default.Terminal,
-                          NeonGreen,
-                          Modifier.weight(1f)
-                      ) { onNavigate("Terminal") }
-                  }
-                  Spacer(Modifier.height(12.dp))
-                  Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                      ToolGridCard(
-                          "All Packages",
-                          "Direct Binary & Script Pull",
-                          Icons.Default.Inventory2,
-                          NeonPurple,
-                          Modifier.weight(1f)
-                      ) { onNavigate("Packages") }
-                      ToolGridCard(
-                          "Port & Host Audit",
-                          "TCP Socket Probing",
-                          Icons.Default.BugReport,
-                          NeonPink,
-                          Modifier.weight(1f)
-                      ) { onNavigate("Scanner") }
+                  if (content.getChildCount() > 0 && content.getChildAt(0) instanceof LinearLayout) {
+                      LinearLayout target = (LinearLayout) content.getChildAt(0);
+                      target.addView(lottie, 0);
+                  } else if (content.getChildCount() > 0) {
+                      View existing = content.getChildAt(0);
+                      content.removeView(existing);
+
+                      LinearLayout wrapper = new LinearLayout(ctx);
+                      wrapper.setOrientation(LinearLayout.VERTICAL);
+                      wrapper.setGravity(Gravity.CENTER_HORIZONTAL);
+                      wrapper.setPadding(dp(ctx, 12), dp(ctx, 16), dp(ctx, 12), dp(ctx, 12));
+                      wrapper.addView(lottie);
+                      wrapper.addView(existing);
+                      content.addView(wrapper);
                   }
               }
-          }
 
-          @Composable
-          fun ToolGridCard(
-              title: String,
-              subtitle: String,
-              icon: ImageVector,
-              accent: Color,
-              modifier: Modifier,
-              onClick: () -> Unit
-          ) {
-              Card(
-                  onClick = onClick,
-                  colors = CardDefaults.cardColors(containerColor = CardDark),
-                  border = BorderStroke(1.dp, accent.copy(alpha = 0.5f)),
-                  shape = RoundedCornerShape(16.dp),
-                  modifier = modifier.height(130.dp)
+              public static Dialog show(
+                      Activity activity,
+                      String title,
+                      String message,
+                      LottiePreset preset,
+                      String positiveText,
+                      String negativeText,
+                      boolean cancelable,
+                      Runnable onPositive,
+                      Runnable onNegative
               ) {
-                  Column(
-                      modifier = Modifier.fillMaxSize().padding(14.dp),
-                      verticalArrangement = Arrangement.SpaceBetween
-                  ) {
-                      Box(
-                          modifier = Modifier.size(42.dp).clip(CircleShape).background(accent.copy(alpha = 0.15f)),
-                          contentAlignment = Alignment.Center
-                      ) {
-                          Icon(icon, contentDescription = null, tint = accent)
+                  if (activity == null || activity.isFinishing()) return null;
+
+                  Dialog dialog = new Dialog(activity);
+                  dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+                  dialog.setCancelable(cancelable);
+                  dialog.setCanceledOnTouchOutside(cancelable);
+
+                  LinearLayout card = new LinearLayout(activity);
+                  card.setOrientation(LinearLayout.VERTICAL);
+                  card.setGravity(Gravity.CENTER_HORIZONTAL);
+                  card.setPadding(dp(activity, 24), dp(activity, 24), dp(activity, 24), dp(activity, 22));
+
+                  GradientDrawable cardBg = new GradientDrawable();
+                  cardBg.setColor(Color.parseColor("#14161F"));
+                  cardBg.setCornerRadius(dp(activity, 24));
+                  cardBg.setStroke(dp(activity, 1), Color.parseColor("#2A3042"));
+                  card.setBackground(cardBg);
+
+                  card.addView(createLottieView(activity, preset, 124));
+
+                  TextView tvTitle = new TextView(activity);
+                  tvTitle.setText(title);
+                  tvTitle.setTextColor(Color.WHITE);
+                  tvTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
+                  tvTitle.setTypeface(null, Typeface.BOLD);
+                  tvTitle.setGravity(Gravity.CENTER);
+                  LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(
+                          ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                  titleLp.topMargin = dp(activity, 10);
+                  card.addView(tvTitle, titleLp);
+
+                  TextView tvMsg = new TextView(activity);
+                  tvMsg.setText(message);
+                  tvMsg.setTextColor(Color.parseColor("#B0B7C6"));
+                  tvMsg.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+                  tvMsg.setGravity(Gravity.CENTER);
+                  tvMsg.setLineSpacing(dp(activity, 4), 1.0f);
+                  LinearLayout.LayoutParams msgLp = new LinearLayout.LayoutParams(
+                          ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                  msgLp.topMargin = dp(activity, 10);
+                  msgLp.bottomMargin = dp(activity, 22);
+                  card.addView(tvMsg, msgLp);
+
+                  LinearLayout btnRow = new LinearLayout(activity);
+                  btnRow.setOrientation(LinearLayout.HORIZONTAL);
+                  btnRow.setGravity(Gravity.CENTER);
+                  btnRow.setLayoutParams(new LinearLayout.LayoutParams(
+                          ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+                  if (negativeText != null && !negativeText.isEmpty()) {
+                      TextView btnNeg = buildButton(activity, negativeText, "#23283A", "#D0D6E2");
+                      LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(activity, 46), 1f);
+                      lp.rightMargin = dp(activity, 10);
+                      btnNeg.setOnClickListener(v -> {
+                          if (cancelable) dialog.dismiss();
+                          if (onNegative != null) onNegative.run();
+                      });
+                      btnRow.addView(btnNeg, lp);
+                  }
+
+                  if (positiveText != null && !positiveText.isEmpty()) {
+                      TextView btnPos = buildButton(activity, positiveText, "#3B82F6", "#FFFFFF");
+                      LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(activity, 46), 1f);
+                      btnPos.setOnClickListener(v -> {
+                          if (cancelable) dialog.dismiss();
+                          if (onPositive != null) onPositive.run();
+                      });
+                      btnRow.addView(btnPos, lp);
+                  }
+
+                  card.addView(btnRow);
+
+                  dialog.setContentView(card);
+                  if (dialog.getWindow() != null) {
+                      dialog.getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+                      int width = (int) (activity.getResources().getDisplayMetrics().widthPixels * 0.88f);
+                      dialog.getWindow().setLayout(width, ViewGroup.LayoutParams.WRAP_CONTENT);
+                  }
+                  dialog.show();
+                  return dialog;
+              }
+
+              private static TextView buildButton(Context ctx, String text, String bgHex, String textHex) {
+                  TextView btn = new TextView(ctx);
+                  btn.setText(text);
+                  btn.setTextColor(Color.parseColor(textHex));
+                  btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+                  btn.setTypeface(null, Typeface.BOLD);
+                  btn.setGravity(Gravity.CENTER);
+                  GradientDrawable bg = new GradientDrawable();
+                  bg.setColor(Color.parseColor(bgHex));
+                  bg.setCornerRadius(dp(ctx, 14));
+                  btn.setBackground(bg);
+                  return btn;
+              }
+
+              static int dp(Context ctx, int dp) {
+                  return (int) TypedValue.applyDimension(
+                          TypedValue.COMPLEX_UNIT_DIP, dp, ctx.getResources().getDisplayMetrics());
+              }
+          }
+          EOF
+
+          # 13. MediaViewerDialog.java
+          cat << 'EOF' > sdk_build/tgsdk/src/main/java/com/tgsdk/core/MediaViewerDialog.java
+          package com.tgsdk.core;
+
+          import android.app.Activity;
+          import android.app.Dialog;
+          import android.graphics.Bitmap;
+          import android.graphics.Color;
+          import android.graphics.Typeface;
+          import android.graphics.drawable.ColorDrawable;
+          import android.graphics.drawable.GradientDrawable;
+          import android.net.Uri;
+          import android.util.TypedValue;
+          import android.view.Gravity;
+          import android.view.View;
+          import android.view.ViewGroup;
+          import android.view.Window;
+          import android.widget.FrameLayout;
+          import android.widget.ImageView;
+          import android.widget.LinearLayout;
+          import android.widget.MediaController;
+          import android.widget.TextView;
+          import android.widget.VideoView;
+
+          public class MediaViewerDialog {
+
+              public static void showImage(
+                      Activity activity,
+                      String imageUrl,
+                      String title,
+                      String caption,
+                      LottiePreset loaderPreset
+              ) {
+                  if (activity == null || activity.isFinishing()) return;
+
+                  Dialog dialog = createBaseDialog(activity);
+                  LinearLayout root = createRootContainer(activity);
+                  root.addView(createTopBar(activity, title, dialog::dismiss));
+
+                  FrameLayout stage = new FrameLayout(activity);
+                  stage.setLayoutParams(new LinearLayout.LayoutParams(
+                          ViewGroup.LayoutParams.MATCH_PARENT, TgLottieDialog.dp(activity, 340)));
+                  stage.setBackgroundColor(Color.parseColor("#0B0D14"));
+
+                  ImageView imageView = new ImageView(activity);
+                  imageView.setLayoutParams(new FrameLayout.LayoutParams(
+                          ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+                  imageView.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                  imageView.setVisibility(View.INVISIBLE);
+
+                  View loader = TgLottieDialog.createLottieView(activity, loaderPreset, 90);
+                  loader.setLayoutParams(new FrameLayout.LayoutParams(
+                          TgLottieDialog.dp(activity, 90), TgLottieDialog.dp(activity, 90), Gravity.CENTER));
+
+                  TextView errorTv = createErrorView(activity);
+
+                  stage.addView(imageView);
+                  stage.addView(loader);
+                  stage.addView(errorTv);
+                  root.addView(stage);
+
+                  if (caption != null && !caption.isEmpty()) {
+                      root.addView(createCaptionView(activity, caption));
+                  }
+
+                  dialog.setContentView(root);
+                  applyDialogWindow(activity, dialog);
+                  dialog.show();
+
+                  TelegramApiClient.downloadBitmap(imageUrl, new TelegramApiClient.Callback<Bitmap>() {
+                      @Override
+                      public void onSuccess(Bitmap bmp) {
+                          if (!dialog.isShowing()) return;
+                          TgLottieDialog.stopLottieView(loader);
+                          loader.setVisibility(View.GONE);
+                          imageView.setImageBitmap(bmp);
+                          imageView.setVisibility(View.VISIBLE);
                       }
-                      Column {
-                          Text(title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                          Text(subtitle, color = Color.Gray, fontSize = 11.sp)
+
+                      @Override
+                      public void onError(Exception e) {
+                          if (!dialog.isShowing()) return;
+                          TgLottieDialog.stopLottieView(loader);
+                          loader.setVisibility(View.GONE);
+                          errorTv.setText("Image load error: " + e.getMessage());
+                          errorTv.setVisibility(View.VISIBLE);
                       }
+                  });
+              }
+
+              public static void showVideo(
+                      Activity activity,
+                      String videoUrl,
+                      String title,
+                      String caption,
+                      LottiePreset loaderPreset
+              ) {
+                  if (activity == null || activity.isFinishing()) return;
+
+                  Dialog dialog = createBaseDialog(activity);
+                  LinearLayout root = createRootContainer(activity);
+
+                  VideoView videoView = new VideoView(activity);
+                  root.addView(createTopBar(activity, title, () -> {
+                      videoView.stopPlayback();
+                      dialog.dismiss();
+                  }));
+
+                  FrameLayout stage = new FrameLayout(activity);
+                  stage.setLayoutParams(new LinearLayout.LayoutParams(
+                          ViewGroup.LayoutParams.MATCH_PARENT, TgLottieDialog.dp(activity, 320)));
+                  stage.setBackgroundColor(Color.BLACK);
+
+                  videoView.setLayoutParams(new FrameLayout.LayoutParams(
+                          ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.CENTER));
+
+                  View loader = TgLottieDialog.createLottieView(activity, loaderPreset, 90);
+                  loader.setLayoutParams(new FrameLayout.LayoutParams(
+                          TgLottieDialog.dp(activity, 90), TgLottieDialog.dp(activity, 90), Gravity.CENTER));
+
+                  TextView errorTv = createErrorView(activity);
+
+                  stage.addView(videoView);
+                  stage.addView(loader);
+                  stage.addView(errorTv);
+                  root.addView(stage);
+
+                  if (caption != null && !caption.isEmpty()) {
+                      root.addView(createCaptionView(activity, caption));
+                  }
+
+                  dialog.setContentView(root);
+                  applyDialogWindow(activity, dialog);
+                  dialog.setOnDismissListener(d -> videoView.stopPlayback());
+                  dialog.show();
+
+                  MediaController controller = new MediaController(activity);
+                  controller.setAnchorView(videoView);
+                  videoView.setMediaController(controller);
+                  videoView.setVideoURI(Uri.parse(videoUrl));
+
+                  videoView.setOnPreparedListener(mp -> {
+                      TgLottieDialog.stopLottieView(loader);
+                      loader.setVisibility(View.GONE);
+                      mp.setLooping(true);
+                      videoView.start();
+                  });
+
+                  videoView.setOnErrorListener((mp, what, extra) -> {
+                      TgLottieDialog.stopLottieView(loader);
+                      loader.setVisibility(View.GONE);
+                      errorTv.setText("Video play error (Direct MP4 ya Telegram video check karein).");
+                      errorTv.setVisibility(View.VISIBLE);
+                      return true;
+                  });
+              }
+
+              private static Dialog createBaseDialog(Activity activity) {
+                  Dialog dialog = new Dialog(activity);
+                  dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+                  dialog.setCancelable(true);
+                  return dialog;
+              }
+
+              private static LinearLayout createRootContainer(Activity activity) {
+                  LinearLayout root = new LinearLayout(activity);
+                  root.setOrientation(LinearLayout.VERTICAL);
+                  GradientDrawable bg = new GradientDrawable();
+                  bg.setColor(Color.parseColor("#14161F"));
+                  bg.setCornerRadius(TgLottieDialog.dp(activity, 20));
+                  bg.setStroke(TgLottieDialog.dp(activity, 1), Color.parseColor("#2A3042"));
+                  root.setBackground(bg);
+                  root.setClipToOutline(true);
+                  return root;
+              }
+
+              private static LinearLayout createTopBar(Activity activity, String title, Runnable onClose) {
+                  LinearLayout bar = new LinearLayout(activity);
+                  bar.setOrientation(LinearLayout.HORIZONTAL);
+                  bar.setGravity(Gravity.CENTER_VERTICAL);
+                  bar.setPadding(
+                          TgLottieDialog.dp(activity, 16), TgLottieDialog.dp(activity, 14),
+                          TgLottieDialog.dp(activity, 14), TgLottieDialog.dp(activity, 14));
+
+                  TextView tvTitle = new TextView(activity);
+                  tvTitle.setText((title == null || title.isEmpty()) ? "Media Viewer" : title);
+                  tvTitle.setTextColor(Color.WHITE);
+                  tvTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+                  tvTitle.setTypeface(null, Typeface.BOLD);
+                  bar.addView(tvTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+                  TextView btnClose = new TextView(activity);
+                  btnClose.setText("X");
+                  btnClose.setTextColor(Color.WHITE);
+                  btnClose.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+                  btnClose.setTypeface(null, Typeface.BOLD);
+                  btnClose.setGravity(Gravity.CENTER);
+                  GradientDrawable closeBg = new GradientDrawable();
+                  closeBg.setColor(Color.parseColor("#262B3D"));
+                  closeBg.setCornerRadius(TgLottieDialog.dp(activity, 16));
+                  btnClose.setBackground(closeBg);
+                  btnClose.setOnClickListener(v -> onClose.run());
+                  bar.addView(btnClose, new LinearLayout.LayoutParams(
+                          TgLottieDialog.dp(activity, 32), TgLottieDialog.dp(activity, 32)));
+                  return bar;
+              }
+
+              private static TextView createCaptionView(Activity activity, String caption) {
+                  TextView tv = new TextView(activity);
+                  tv.setText(caption);
+                  tv.setTextColor(Color.parseColor("#B0B7C6"));
+                  tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+                  tv.setPadding(
+                          TgLottieDialog.dp(activity, 16), TgLottieDialog.dp(activity, 12),
+                          TgLottieDialog.dp(activity, 16), TgLottieDialog.dp(activity, 16));
+                  return tv;
+              }
+
+              private static TextView createErrorView(Activity activity) {
+                  TextView tv = new TextView(activity);
+                  tv.setTextColor(Color.parseColor("#F87171"));
+                  tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+                  tv.setGravity(Gravity.CENTER);
+                  tv.setPadding(TgLottieDialog.dp(activity, 20), 0, TgLottieDialog.dp(activity, 20), 0);
+                  tv.setVisibility(View.GONE);
+                  tv.setLayoutParams(new FrameLayout.LayoutParams(
+                          ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+                  return tv;
+              }
+
+              private static void applyDialogWindow(Activity activity, Dialog dialog) {
+                  if (dialog.getWindow() != null) {
+                      dialog.getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+                      int width = (int) (activity.getResources().getDisplayMetrics().widthPixels * 0.92f);
+                      dialog.getWindow().setLayout(width, ViewGroup.LayoutParams.WRAP_CONTENT);
                   }
               }
           }
+          EOF
 
-          @Composable
-          fun NetworkScannerScreen() {
-              val context = LocalContext.current
-              val scope = rememberCoroutineScope()
-              var isScanning by remember { mutableStateOf(false) }
-              var discoveredHosts by remember { mutableStateOf(listOf<Pair<String, String>>()) }
-              var gatewayIp by remember { mutableStateOf("192.168.1.1") }
+          # 14. TgSdk.java (With Embedded Default Bot Token)
+          cat << 'EOF' > sdk_build/tgsdk/src/main/java/com/tgsdk/core/TgSdk.java
+          package com.tgsdk.core;
 
-              val infiniteTransition = rememberInfiniteTransition(label = "radar")
-              val angle by infiniteTransition.animateFloat(
-                  initialValue = 0f,
-                  targetValue = 360f,
-                  animationSpec = infiniteRepeatable(animation = tween(2500, easing = LinearEasing)),
-                  label = "angle"
-              )
+          import android.app.Activity;
+          import android.app.AlertDialog;
+          import android.app.Dialog;
+          import android.content.Context;
+          import android.content.Intent;
+          import android.content.pm.PackageInfo;
+          import android.net.Uri;
+          import android.os.Build;
+          import android.util.Log;
 
-              LaunchedEffect(Unit) {
-                  val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
-                  @Suppress("DEPRECATION")
-                  val ip = Formatter.formatIpAddress(wm.connectionInfo.ipAddress)
-                  if (ip != "0.0.0.0") gatewayIp = ip
+          public class TgSdk {
+
+              public interface ConfigListener {
+                  void onLoaded(TgConfig config);
+                  void onError(Exception e);
               }
 
-              Column(modifier = Modifier.fillMaxSize().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                  Text("Live Network Radar", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                  Spacer(Modifier.height(16.dp))
+              private static final String TAG = "TgSdk";
+              public static final String DEFAULT_BOT_TOKEN = "__TG_BOT_TOKEN__";
 
-                  Box(modifier = Modifier.size(170.dp), contentAlignment = Alignment.Center) {
-                      Canvas(modifier = Modifier.fillMaxSize().rotate(if (isScanning) angle else 0f)) {
-                          drawCircle(color = NeonGreen.copy(alpha = 0.25f), style = Stroke(width = 2.dp.toPx()))
-                          drawCircle(
-                              color = NeonGreen.copy(alpha = 0.25f),
-                              radius = size.minDimension / 3,
-                              style = Stroke(width = 1.dp.toPx())
-                          )
-                          drawLine(
-                              brush = Brush.linearGradient(listOf(NeonGreen, Color.Transparent)),
-                              start = center,
-                              end = Offset(size.width, center.y),
-                              strokeWidth = 4.dp.toPx()
-                          )
-                      }
-                      Text(gatewayIp, color = NeonGreen, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                  }
+              private static String sBotToken = DEFAULT_BOT_TOKEN;
+              private static String sChatId = "";
+              private static boolean sDebug = false;
 
-                  Spacer(Modifier.height(16.dp))
-
-                  Button(
-                      onClick = {
-                          isScanning = true
-                          discoveredHosts = emptyList()
-                          val prefix = gatewayIp.substringBeforeLast(".") + "."
-                          scope.launch(Dispatchers.IO) {
-                              val found = mutableListOf<Pair<String, String>>()
-                              for (i in 1..254) {
-                                  if (!isScanning) break
-                                  val host = "$prefix$i"
-                                  try {
-                                      val address = InetAddress.getByName(host)
-                                      if (address.isReachable(120)) {
-                                          val openPorts = listOf(22, 53, 80, 443, 8080).filter { port ->
-                                              try {
-                                                  Socket().use {
-                                                      it.connect(InetSocketAddress(host, port), 80)
-                                                      true
-                                                  }
-                                              } catch (_: Exception) {
-                                                  false
-                                              }
-                                          }
-                                          val info = if (openPorts.isEmpty()) "Active Host"
-                                          else "Open Ports: ${openPorts.joinToString()}"
-                                          found.add(host to info)
-                                          withContext(Dispatchers.Main) { discoveredHosts = found.toList() }
-                                      }
-                                  } catch (_: Exception) {
-                                  }
-                              }
-                              withContext(Dispatchers.Main) { isScanning = false }
-                          }
-                      },
-                      colors = ButtonDefaults.buttonColors(containerColor = if (isScanning) NeonPink else NeonGreen),
-                      modifier = Modifier.fillMaxWidth()
-                  ) {
-                      Text(
-                          if (isScanning) "Scanning Subnet..." else "Start Real LAN Scan",
-                          color = Color.Black,
-                          fontWeight = FontWeight.Bold
-                      )
-                  }
-
-                  Spacer(Modifier.height(12.dp))
-
-                  LazyColumn(modifier = Modifier.fillMaxSize()) {
-                      items(discoveredHosts) { (ip, status) ->
-                          Card(
-                              colors = CardDefaults.cardColors(containerColor = CardDark),
-                              modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
-                          ) {
-                              Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                  Icon(Icons.Default.Devices, contentDescription = null, tint = NeonCyan)
-                                  Spacer(Modifier.width(12.dp))
-                                  Column {
-                                      Text(ip, color = Color.White, fontWeight = FontWeight.Bold)
-                                      Text(status, color = NeonGreen, fontSize = 12.sp)
-                                  }
-                              }
-                          }
-                      }
-                  }
-              }
-          }
-
-          @Composable
-          fun EmbeddedTerminalScreen(
-              logs: MutableList<String>,
-              workDir: String,
-              homeDir: String
-          ) {
-              val scope = rememberCoroutineScope()
-              var input by remember { mutableStateOf("") }
-              val scrollState = rememberScrollState()
-
-              LaunchedEffect(logs.size) {
-                  scrollState.animateScrollTo(scrollState.maxValue)
+              public static void setDebugMode(boolean enabled) {
+                  sDebug = enabled;
               }
 
-              Column(modifier = Modifier.fillMaxSize().padding(12.dp)) {
-                  Row(
-                      modifier = Modifier.fillMaxWidth(),
-                      horizontalArrangement = Arrangement.SpaceBetween,
-                      verticalAlignment = Alignment.CenterVertically
-                  ) {
-                      Text("Embedded Shell Terminal", color = NeonGreen, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                      TextButton(onClick = {
-                          logs.clear()
-                          logs.add("raaz@embedded-shell:~$ Console cleared.")
-                      }) {
-                          Text("Clear", color = NeonPink, fontSize = 12.sp)
-                      }
-                  }
+              /**
+               * Shortest call: uses built-in Telegram Bot Token automatically.
+               */
+              public static void init(Activity activity, String chatId) {
+                  init(activity, DEFAULT_BOT_TOKEN, chatId, null);
+              }
 
-                  // Quick command chips
-                  Row(
-                      modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                      horizontalArrangement = Arrangement.spacedBy(8.dp)
-                  ) {
-                      listOf("help", "uname -a", "id", "ip addr", "ls -la").forEach { quickCmd ->
-                          AssistChip(
-                              onClick = {
-                                  scope.launch(Dispatchers.IO) {
-                                      val out = runCommandLogic(quickCmd, workDir, homeDir)
-                                      withContext(Dispatchers.Main) {
-                                          logs.add("raaz@embedded-shell:~$ $quickCmd")
-                                          logs.add(out.trimEnd())
-                                      }
+              public static void init(Activity activity, String chatId, ConfigListener listener) {
+                  init(activity, DEFAULT_BOT_TOKEN, chatId, listener);
+              }
+
+              public static void init(Activity activity, String botToken, String chatId) {
+                  init(activity, botToken, chatId, null);
+              }
+
+              public static void init(Activity activity, String botToken, String chatId, ConfigListener listener) {
+                  sBotToken = (botToken == null || botToken.trim().isEmpty()) ? DEFAULT_BOT_TOKEN : botToken.trim();
+                  sChatId = chatId;
+
+                  TelegramApiClient.fetchPinnedConfig(sBotToken, chatId, new TelegramApiClient.Callback<TgConfig>() {
+                      @Override
+                      public void onSuccess(TgConfig config) {
+                          log("Config loaded from Telegram.");
+                          if (listener != null) listener.onLoaded(config);
+                          handleConfig(activity, config);
+                      }
+
+                      @Override
+                      public void onError(Exception e) {
+                          log("Config error: " + e.getMessage());
+                          if (listener != null) listener.onError(e);
+                      }
+                  });
+              }
+
+              private static void handleConfig(Activity activity, TgConfig cfg) {
+                  if (activity == null || activity.isFinishing()) return;
+
+                  // Priority 1: Maintenance Mode
+                  if (cfg.maintenanceEnabled) {
+                      LottiePreset preset = LottiePreset.fromName(cfg.maintenanceLottie, LottiePreset.MAINTENANCE);
+                      boolean hasUrl = cfg.maintenanceUrl != null && !cfg.maintenanceUrl.isEmpty();
+
+                      TgLottieDialog.show(
+                              activity,
+                              cfg.maintenanceTitle,
+                              cfg.maintenanceMessage,
+                              preset,
+                              hasUrl ? "Support" : (cfg.maintenanceCancelable ? "OK" : "Exit"),
+                              cfg.maintenanceCancelable ? "Close" : null,
+                              cfg.maintenanceCancelable,
+                              () -> {
+                                  if (hasUrl) {
+                                      openUrl(activity, cfg.maintenanceUrl);
+                                  } else if (!cfg.maintenanceCancelable) {
+                                      activity.finishAffinity();
                                   }
                               },
-                              label = { Text(quickCmd, fontSize = 11.sp, color = NeonCyan) }
-                          )
-                      }
+                              null
+                      );
+                      return;
                   }
 
-                  Spacer(Modifier.height(8.dp))
+                  // Priority 2: In-App Update
+                  long currentVersion = getAppVersionCode(activity);
+                  if (cfg.updateEnabled && cfg.updateVersionCode > currentVersion) {
+                      LottiePreset preset = LottiePreset.fromName(cfg.updateLottie, LottiePreset.UPDATE);
 
-                  Box(
-                      modifier = Modifier
-                          .weight(1f)
-                          .fillMaxWidth()
-                          .clip(RoundedCornerShape(10.dp))
-                          .background(Color(0xFF05030A))
-                          .border(1.dp, NeonGreen.copy(alpha = 0.4f), RoundedCornerShape(10.dp))
-                          .padding(10.dp)
-                          .verticalScroll(scrollState)
-                  ) {
-                      Text(
-                          text = logs.joinToString("\n"),
-                          color = NeonGreen,
-                          fontFamily = FontFamily.Monospace,
-                          fontSize = 12.sp
-                      )
+                      TgLottieDialog.show(
+                              activity,
+                              cfg.updateTitle,
+                              cfg.updateMessage,
+                              preset,
+                              "Update Now",
+                              cfg.updateForce ? null : "Later",
+                              !cfg.updateForce,
+                              () -> openUrl(activity, cfg.updateUrl),
+                              null
+                      );
+                      return;
                   }
 
-                  Spacer(Modifier.height(8.dp))
+                  // Priority 3: Remote Image / Video Viewer
+                  if (cfg.mediaEnabled) {
+                      LottiePreset preset = LottiePreset.fromName(cfg.mediaLottie, LottiePreset.MEDIA);
+                      boolean isVideo = "video".equalsIgnoreCase(cfg.mediaType);
+                      boolean isTelegram = "telegram".equalsIgnoreCase(cfg.mediaSource);
 
-                  Row(verticalAlignment = Alignment.CenterVertically) {
-                      OutlinedTextField(
-                          value = input,
-                          onValueChange = { input = it },
-                          placeholder = { Text("Enter shell command...", fontSize = 12.sp) },
-                          modifier = Modifier.weight(1f),
-                          singleLine = true
-                      )
-                      Spacer(Modifier.width(8.dp))
-                      Button(
-                          onClick = {
-                              val cmd = input.trim()
-                              if (cmd.isNotEmpty()) {
-                                  input = ""
-                                  scope.launch(Dispatchers.IO) {
-                                      val out = runCommandLogic(cmd, workDir, homeDir)
-                                      withContext(Dispatchers.Main) {
-                                          logs.add("raaz@embedded-shell:~$ $cmd")
-                                          logs.add(out.trimEnd())
-                                      }
-                                  }
+                      if (isTelegram && cfg.mediaFileId != null && !cfg.mediaFileId.isEmpty()) {
+                          TelegramApiClient.resolveTelegramFileUrl(sBotToken, cfg.mediaFileId, new TelegramApiClient.Callback<String>() {
+                              @Override
+                              public void onSuccess(String resolvedUrl) {
+                                  openMedia(activity, isVideo, resolvedUrl, cfg.mediaTitle, cfg.mediaCaption, preset);
                               }
-                          },
-                          colors = ButtonDefaults.buttonColors(containerColor = NeonCyan)
-                      ) {
-                          Text("Exec", color = Color.Black, fontWeight = FontWeight.Bold)
-                      }
-                  }
-              }
-          }
 
-          fun runCommandLogic(cmd: String, workDir: String, homeDir: String): String {
-              if (cmd == "help") {
-                  return """
-                      Built-in & Native Shell Commands:
-                      - help          : Show available commands
-                      - uname -a      : Kernel & architecture info
-                      - id            : UID / GID context
-                      - ip addr       : Network interfaces & IP addresses
-                      - ls -la        : List workspace files
-                      - Any /system/bin/sh or downloaded binary/script in workspace
-                  """.trimIndent()
-              }
-              return NativeShell.execInWorkDir(cmd, workDir, homeDir)
-          }
-
-          @Composable
-          fun PackageManagerScreen(
-              logs: MutableList<String>,
-              workDir: String,
-              homeDir: String,
-              onOpenTerminal: () -> Unit
-          ) {
-              val scope = rememberCoroutineScope()
-              var statusText by remember { mutableStateOf("Ready to download & unpack directly into app sandbox.") }
-              var isDownloading by remember { mutableStateOf(false) }
-
-              val itemsList = listOf(
-                  Triple(
-                      "Alpine MiniRootfs (ARM64)",
-                      "Downloads official Alpine Linux minirootfs tarball into app workspace",
-                      "https://dl-cdn.alpinelinux.org/alpine/v3.20/releases/aarch64/alpine-minirootfs-3.20.3-aarch64.tar.gz" to "alpine-minirootfs.tar.gz"
-                  ),
-                  Triple(
-                      "BusyBox Static Binary (ARM64)",
-                      "Downloads standalone BusyBox binary with core Unix utilities",
-                      "https://busybox.net/downloads/binaries/1.35.0-arm64-linux-musl/busybox" to "busybox"
-                  ),
-                  Triple(
-                      "NetHunter / Recon Starter Script",
-                      "Creates a local recon & port-audit shell script inside workspace",
-                      "LOCAL_SCRIPT" to "recon_suite.sh"
-                  )
-              )
-
-              Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
-                  Text(
-                      "Direct Package & Dependency Downloader",
-                      color = Color.White,
-                      fontWeight = FontWeight.Bold,
-                      fontSize = 17.sp
-                  )
-                  Text(statusText, color = NeonCyan, fontSize = 12.sp)
-                  Spacer(Modifier.height(12.dp))
-
-                  LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                      items(itemsList) { (title, desc, spec) ->
-                          val (urlOrFlag, fileName) = spec
-                          Card(
-                              colors = CardDefaults.cardColors(containerColor = CardDark),
-                              border = BorderStroke(1.dp, NeonPurple.copy(alpha = 0.5f)),
-                              modifier = Modifier.fillMaxWidth()
-                          ) {
-                              Column(modifier = Modifier.padding(14.dp)) {
-                                  Text(title, color = NeonGreen, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                                  Text(desc, color = Color.LightGray, fontSize = 12.sp)
-                                  Spacer(Modifier.height(10.dp))
-                                  Button(
-                                      enabled = !isDownloading,
-                                      onClick = {
-                                          isDownloading = true
-                                          statusText = "Downloading $fileName..."
-                                          scope.launch(Dispatchers.IO) {
-                                              val resultMsg = try {
-                                                  val targetFile = File(workDir, fileName)
-                                                  if (urlOrFlag == "LOCAL_SCRIPT") {
-                                                      targetFile.writeText(
-                                                          """
-                                                          #!/system/bin/sh
-                                                          echo "=== Raaz Embedded Recon Suite ==="
-                                                          echo "Host: $(hostname)"
-                                                          echo "User: $(id)"
-                                                          echo "Interfaces:"
-                                                          ip addr show 2>/dev/null || ifconfig 2>/dev/null || cat /proc/net/fib_trie
-                                                          """.trimIndent()
-                                                      )
-                                                      targetFile.setExecutable(true)
-                                                      "Created executable script: ${targetFile.absolutePath}"
-                                                  } else {
-                                                      downloadToFile(urlOrFlag, targetFile)
-                                                      targetFile.setExecutable(true)
-                                                      "Downloaded (${targetFile.length()} bytes) to ${targetFile.absolutePath}"
-                                                  }
-                                              } catch (e: Exception) {
-                                                  "Download error: ${e.message}"
-                                              }
-
-                                              val shellCheck = NativeShell.execInWorkDir(
-                                                  "ls -lh '$workDir/$fileName'",
-                                                  workDir,
-                                                  homeDir
-                                              )
-
-                                              withContext(Dispatchers.Main) {
-                                                  isDownloading = false
-                                                  statusText = resultMsg
-                                                  logs.add("raaz@embedded-shell:~$ [PKG] $resultMsg")
-                                                  logs.add(shellCheck.trimEnd())
-                                                  onOpenTerminal()
-                                              }
-                                          }
-                                      },
-                                      colors = ButtonDefaults.buttonColors(containerColor = NeonGreen),
-                                      modifier = Modifier.fillMaxWidth()
-                                  ) {
-                                      Icon(
-                                          Icons.Default.Download,
-                                          contentDescription = null,
-                                          tint = Color.Black,
-                                          modifier = Modifier.size(18.dp)
-                                      )
-                                      Spacer(Modifier.width(6.dp))
-                                      Text(
-                                          "Download & Setup in Embedded Shell",
-                                          color = Color.Black,
-                                          fontWeight = FontWeight.Bold,
-                                          fontSize = 12.sp
-                                      )
-                                  }
+                              @Override
+                              public void onError(Exception e) {
+                                  log("Media file_id resolve error: " + e.getMessage());
                               }
-                          }
+                          });
+                      } else if (cfg.mediaUrl != null && !cfg.mediaUrl.isEmpty()) {
+                          openMedia(activity, isVideo, cfg.mediaUrl, cfg.mediaTitle, cfg.mediaCaption, preset);
                       }
+                      return;
                   }
-              }
-          }
 
-          fun downloadToFile(urlStr: String, outFile: File) {
-              val url = URL(urlStr)
-              val conn = (url.openConnection() as HttpURLConnection).apply {
-                  instanceFollowRedirects = true
-                  connectTimeout = 15000
-                  readTimeout = 30000
-                  requestMethod = "GET"
-              }
-              conn.connect()
-              if (conn.responseCode !in 200..299) {
-                  throw RuntimeException("HTTP ${conn.responseCode}")
-              }
-              conn.inputStream.use { input ->
-                  FileOutputStream(outFile).use { output ->
-                      val buffer = ByteArray(8192)
-                      while (true) {
-                          val read = input.read(buffer)
-                          if (read == -1) break
-                          output.write(buffer, 0, read)
-                      }
-                      output.flush()
+                  // Priority 4: Optional Notice Dialog
+                  if (cfg.noticeEnabled) {
+                      LottiePreset preset = LottiePreset.fromName(cfg.noticeLottie, LottiePreset.SUCCESS);
+                      boolean hasUrl = cfg.noticeUrl != null && !cfg.noticeUrl.isEmpty();
+                      TgLottieDialog.show(
+                              activity,
+                              cfg.noticeTitle,
+                              cfg.noticeMessage,
+                              preset,
+                              cfg.noticeButtonText,
+                              null,
+                              cfg.noticeCancelable,
+                              () -> {
+                                  if (hasUrl) openUrl(activity, cfg.noticeUrl);
+                              },
+                              null
+                      );
                   }
               }
-              conn.disconnect()
+
+              private static void openMedia(
+                      Activity activity, boolean isVideo, String url, String title, String caption, LottiePreset preset
+              ) {
+                  if (isVideo) {
+                      MediaViewerDialog.showVideo(activity, url, title, caption, preset);
+                  } else {
+                      MediaViewerDialog.showImage(activity, url, title, caption, preset);
+                  }
+              }
+
+              // --- Host App Helper APIs ---
+
+              public static void showImageUrl(Activity activity, String url, String title, String caption) {
+                  MediaViewerDialog.showImage(activity, url, title, caption, LottiePreset.MEDIA);
+              }
+
+              public static void showVideoUrl(Activity activity, String url, String title, String caption) {
+                  MediaViewerDialog.showVideo(activity, url, title, caption, LottiePreset.MEDIA);
+              }
+
+              public static void showTelegramMedia(
+                      Activity activity, String fileId, boolean isVideo, String title, String caption
+              ) {
+                  TelegramApiClient.resolveTelegramFileUrl(sBotToken, fileId, new TelegramApiClient.Callback<String>() {
+                      @Override
+                      public void onSuccess(String resolvedUrl) {
+                          openMedia(activity, isVideo, resolvedUrl, title, caption, LottiePreset.MEDIA);
+                      }
+
+                      @Override
+                      public void onError(Exception e) {
+                          log("showTelegramMedia error: " + e.getMessage());
+                      }
+                  });
+              }
+
+              public static Dialog showLottieDialog(
+                      Activity activity,
+                      String title,
+                      String message,
+                      LottiePreset preset,
+                      String buttonText,
+                      Runnable onClick
+              ) {
+                  return TgLottieDialog.show(activity, title, message, preset, buttonText, null, true, onClick, null);
+              }
+
+              public static AlertDialog.Builder enhanceUserDialog(
+                      Context ctx, AlertDialog.Builder builder, String title, LottiePreset preset
+              ) {
+                  return TgLottieDialog.enhanceBuilder(ctx, builder, title, preset);
+              }
+
+              public static void applyLottieToDialog(Dialog dialog, LottiePreset preset) {
+                  TgLottieDialog.applyLottieToDialog(dialog, preset);
+              }
+
+              private static void openUrl(Context ctx, String url) {
+                  if (url == null || url.trim().isEmpty()) return;
+                  try {
+                      Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url.trim()));
+                      intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                      ctx.startActivity(intent);
+                  } catch (Exception e) {
+                      log("openUrl failed: " + e.getMessage());
+                  }
+              }
+
+              private static long getAppVersionCode(Context ctx) {
+                  try {
+                      PackageInfo info = ctx.getPackageManager().getPackageInfo(ctx.getPackageName(), 0);
+                      return Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+                              ? info.getLongVersionCode()
+                              : info.versionCode;
+                  } catch (Exception e) {
+                      return 1;
+                  }
+              }
+
+              private static void log(String msg) {
+                  if (sDebug) Log.d(TAG, msg);
+              }
           }
           EOF
 
-      - name: Generate Gradle Wrapper
+          # Inject Bot Token safely into TgSdk.java
+          sed -i "s|__TG_BOT_TOKEN__|${BOT_TOKEN}|g" sdk_build/tgsdk/src/main/java/com/tgsdk/core/TgSdk.java
+
+      - name: Build Release AAR
+        working-directory: sdk_build
         run: |
-          gradle wrapper --gradle-version 8.5 --distribution-type bin
-          chmod +x gradlew
+          gradle :tgsdk:assembleRelease --no-daemon --stacktrace
+          echo "=== Verifying AAR Contents ==="
+          unzip -l tgsdk/build/outputs/aar/tgsdk-release.aar
 
-      - name: Build Debug APK with NDK & Compose
-        run: ./gradlew assembleDebug --stacktrace
-
-      - name: Upload APK Artifact
+      - name: Upload tgsdk-release.aar Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Raaz-Toolkit-Embedded-Terminal-APK
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: tgsdk-release-aar
+          path: sdk_build/tgsdk/build/outputs/aar/tgsdk-release.aar
+          retention-days: 30
